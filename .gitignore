@@ -9,3 +9,4 @@ fintracker.egg-info/
 .repowise
 .coverage
 gaps.md
+.claude/
