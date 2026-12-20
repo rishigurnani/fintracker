@@ -1,4 +1,5 @@
 """Tests for YAML config serialization/deserialization."""
+import dataclasses
 import os
 import tempfile
 import pytest
@@ -120,3 +121,8 @@ class TestLoadOrSample:
             plan = load_plan(sample_path)
             assert plan.income.gross_annual_income > 0
             assert plan.projection_years > 0
+
+
+def test_notes_round_trip_through_config(tmp_path):
+    save_plan(dataclasses.replace(_default_plan(), notes="See https://example.com"), tmp_path / "n.yaml")
+    assert load_plan(tmp_path / "n.yaml").notes == "See https://example.com"

@@ -76,7 +76,7 @@ def test_net_worth_equals_sum_of_components(name):
         components = (
             s.retirement_balance + s.brokerage_balance + s.hsa_balance
             + s.roth_ira_balance + s.college_529_balance + s.home_equity
-            + s.uninvested_cash + s.cash_buffer + s.business_equity
+            + s.uninvested_cash + s.cash_buffer + s.business_equity + s.pension_balance
         )
         # The final year may include a one-off life-insurance death benefit.
         if s is snaps[-1]:

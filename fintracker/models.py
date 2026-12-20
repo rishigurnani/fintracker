@@ -480,6 +480,14 @@ class InvestmentProfile:
     # Starting Roth IRA balance (if you already have one)
     current_roth_ira_balance: float = 0.0
 
+    # Cash balance pension (employer-funded, no employee contribution): each working
+    # year the employer credits pension_pay_credit_pct of the primary's gross income,
+    # and the balance earns pension_interest_rate (a credited rate, not the market).
+    # Rolled into the 401k/IRA balance at retirement (lump-sum rollover).
+    current_pension_balance: float = 0.0
+    pension_pay_credit_pct: float = 0.0
+    pension_interest_rate: float = 0.052
+
     # Optional phase schedule for Roth contributions.
     # When set, overrides annual_roth_ira_contribution for each projection year.
     # Years not covered by any phase contribute $0.
@@ -922,6 +930,7 @@ class FinancialPlan:
     college: Optional[CollegeProfile] = None
     car:      Optional[CarProfile]      = None
     business: Optional[BusinessProfile]  = None
+    notes:    str = ""  # freeform text (markdown) shown in the app's Notes tab
 
     def events_for_year(self, year: int) -> list[TimelineEvent]:
         return [e for e in self.timeline_events if e.year == year]

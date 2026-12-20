@@ -319,6 +319,9 @@ class EngineState:
     # alongside the deficit-path Roth draw. Populated by _fund_purchase().
     purchase_roth_wd: float = 0.0
 
+    # Cash balance pension; rolled into retirement_balance at retirement.
+    pension_balance: float = 0.0
+
     # Failsafes (conditional events). `fired_failsafes` latches names that have
     # already triggered on this path (one-shot). `active_failsafes` holds the
     # in-flight actions layered onto this year's income. Both are per-path.
@@ -463,6 +466,9 @@ class YearlySnapshot:
     # Life-insurance death benefit paid into the estate in the year of death (0 otherwise).
     annual_life_insurance_payout: float = 0.0
 
+    # Cash balance pension (pre-tax; rolled into retirement_balance at retirement).
+    pension_balance: float = 0.0
+
     def to_todays_dollars(self, nominal: float) -> float:
         """Convert a nominal figure from this projection year into today's dollars."""
         return nominal / self.cumulative_inflation if self.cumulative_inflation else nominal
@@ -473,7 +479,7 @@ class YearlySnapshot:
             self.retirement_balance + self.brokerage_balance
             + self.college_529_balance + self.home_equity
             + self.hsa_balance + self.uninvested_cash + self.cash_buffer
-            + self.business_equity
+            + self.business_equity + self.pension_balance
         )
 
     @property
@@ -486,6 +492,7 @@ class YearlySnapshot:
         return (
             self.retirement_balance + self.hsa_balance + self.roth_ira_balance
             + self.brokerage_balance + self.uninvested_cash + self.cash_buffer
+            + self.pension_balance
         )
 
     @property
@@ -734,7 +741,8 @@ class ProjectionEngine:
         projected_pretax = snap.investable_assets
         projected = (
             # 401k/IRA: entire balance is ordinary income on withdrawal.
-            _after_tax_value(snap.retirement_balance, snap.retirement_balance, r401k_tax)
+            _after_tax_value(snap.retirement_balance + snap.pension_balance,
+                             snap.retirement_balance + snap.pension_balance, r401k_tax)
             + snap.hsa_balance                           # HSA: tax-free (medical)
             + snap.roth_ira_balance                      # Roth: fully tax-free
             # Brokerage: capital gains apply to the gains only, not the cost basis.
@@ -854,6 +862,7 @@ class ProjectionEngine:
             # Existing balance is assumed to be fully vested (owner has had it ≥5 yrs)
             roth_vested_basis=p.investments.current_roth_ira_balance,
             roth_contrib_queue=[],
+            pension_balance=inv.current_pension_balance,
             cumulative_inflation=1.0,
             cumulative_healthcare_inflation=1.0,
             cars=self._init_cars(p.car),
@@ -994,6 +1003,10 @@ class ProjectionEngine:
         # a resume_working event may have restored.
         if not (year == 1 or (age - 1) < rp.retirement_age):
             return
+        # Cash balance pension: lump-sum rollover into the 401k/IRA, from which it
+        # is drawn down and taxed like any other pre-tax balance.
+        state.retirement_balance += state.pension_balance
+        state.pension_balance = 0.0
         if state.is_working:
             state.is_working = False
             state.income_primary = 0.0
@@ -1260,7 +1273,8 @@ class ProjectionEngine:
         # term coverage) and not spendable income — it lands straight in net worth.
         life_payout = p.lifestyle.annual_life_insurance_death_benefit if self._is_death_year(state, year) else 0.0
 
-        nw = (g.retirement + g.hsa + g.col529 + g.roth_balance + g.brokerage + home_equity
+        pension = self._pension(state)
+        nw = (pension + g.retirement + g.hsa + g.col529 + g.roth_balance + g.brokerage + home_equity
               + g.uninvested + g.cash_buffer + biz_equity + life_payout)
 
         return YearlySnapshot(
@@ -1326,6 +1340,7 @@ class ProjectionEngine:
             annual_brokerage_withdrawal=g.brokerage_withdrawal,
             annual_roth_withdrawal=g.roth_withdrawal + state.purchase_roth_wd,
             annual_life_insurance_payout=life_payout,
+            pension_balance=pension,
         )
 
     # ------------------------------------------------------------------ #
@@ -1421,6 +1436,13 @@ class ProjectionEngine:
         if n <= 0 or death_year is None:
             return False
         return 0 <= death_year - year < n
+
+    def _pension(self, state: EngineState) -> float:
+        """Year-end cash balance pension: grows at its credited rate (not the market)
+        plus this year's pay credit, a share of gross income (0 once income stops)."""
+        inv, pr = self._plan.investments, self._plan.investments.pension_interest_rate
+        return (state.pension_balance * (1 + pr) + inv.pension_pay_credit_pct * state.income_primary
+                * _deposit_growth_factor(pr, inv.compounding_period_months))
 
     def _is_retired(self, year: int) -> bool:
         """True once the primary reaches retirement_age (needs a RetirementProfile).
@@ -2351,6 +2373,7 @@ class ProjectionEngine:
         state.uninvested_cash       = snap.uninvested_cash
         state.cash_buffer           = snap.cash_buffer
         state.roth_ira_balance        = snap.roth_ira_balance
+        state.pension_balance         = snap.pension_balance
         state.roth_contribution_basis  = snap.roth_contribution_basis
         # 5-year vesting queue: push this year's contribution, pop the one
         # that is now 5 years old (it becomes penalty-free next year).

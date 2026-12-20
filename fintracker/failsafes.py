@@ -80,14 +80,15 @@ class FailsafeController:
         net_worth = (state.retirement_balance + state.hsa_balance
                      + state.college_529_balance + state.roth_ira_balance
                      + state.brokerage_balance + home_equity + cash
-                     + state.business_equity)
+                     + state.business_equity + state.pension_balance)
         if metric == "brokerage_balance":
             return state.brokerage_balance
         if metric == "liquid_assets":
             return state.brokerage_balance + cash
         if metric == "investable_assets":
             return (state.retirement_balance + state.hsa_balance
-                    + state.roth_ira_balance + state.brokerage_balance + cash)
+                    + state.roth_ira_balance + state.brokerage_balance + cash
+                    + state.pension_balance)
         if metric == "retirement_balance":
             return state.retirement_balance
         if metric == "home_equity":

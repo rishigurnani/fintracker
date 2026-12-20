@@ -173,6 +173,9 @@ _INVESTMENTS_SPEC = [
     ("cash_buffer_months", float, 0.0),
     ("compounding_period_months", float, 12.0),
     ("current_roth_ira_balance", float, 0.0),
+    ("current_pension_balance", float, 0.0),
+    ("pension_pay_credit_pct", float, 0.0),
+    ("pension_interest_rate", float, 0.052),
 ]
 
 _STRATEGIES_SPEC = [
@@ -427,6 +430,7 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
         college=_build(CollegeProfile, d["college"], _COLLEGE_SPEC) if "college" in d else None,
         car=_dict_to_car(d["car"]) if "car" in d else None,
         business=_build(BusinessProfile, d["business"], _BUSINESS_SPEC) if "business" in d else None,
+        notes=str(d.get("notes") or ""),
     )
 
 
@@ -535,6 +539,8 @@ def _plan_to_dict(plan: FinancialPlan) -> dict:
         "timeline_events": [_dump(e, _EVENT_SPEC) for e in plan.timeline_events],
     }
 
+    if plan.notes:
+        d["notes"] = plan.notes
     if plan.retirement:
         d["retirement"] = _dump(plan.retirement, _RETIREMENT_SPEC)
     if plan.college:

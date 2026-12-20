@@ -487,6 +487,24 @@ def _employer_match_inputs(d_em) -> 'EmployerMatch | None':
     )
 
 
+def _pension_inputs(d_inv) -> dict:
+    """Render the cash balance pension inputs; return them as InvestmentProfile kwargs."""
+    return dict(
+        current_pension_balance=float(st.sidebar.number_input(
+            "Current Cash Balance Pension  (current)", min_value=0, max_value=10_000_000,
+            value=_wd(d_inv, "current_pension_balance", 0, int), step=1_000,
+            help="Employer-funded pension account. Rolled into the 401k at retirement.")),
+        pension_pay_credit_pct=st.sidebar.number_input(
+            "Pension Pay Credit (% of gross income)", 0.0, 20.0,
+            _wd(d_inv, "pension_pay_credit_pct", 0.0, lambda v: v * 100), 0.5,
+            help="Share of your gross income the employer credits each year.") / 100,
+        pension_interest_rate=st.sidebar.number_input(
+            "Pension Interest Rate (%)", 0.0, 15.0,
+            _wd(d_inv, "pension_interest_rate", 5.2, lambda v: v * 100), 0.1,
+            help="Interest credited on the pension balance each year.") / 100,
+    )
+
+
 def _investments_section(defaults) -> InvestmentProfile:
     d_inv = _wd(defaults, "investments", None)
     d_inc = _wd(defaults, "income", None)
@@ -513,6 +531,7 @@ def _investments_section(defaults) -> InvestmentProfile:
         value=_wd(d_inv, "current_roth_ira_balance", 0, int), step=5_000,
         help="Existing Roth IRA balance. The full amount is treated as contribution basis (withdrawable tax-free before brokerage when the Backdoor Roth strategy is on).",
     )
+    pension = _pension_inputs(d_inv)
     one_time = st.sidebar.number_input(
         "Upcoming One-Time Expenses  (current)", min_value=0, max_value=1_000_000,
         value=_wd(d_inv, "one_time_upcoming_expenses", 0, int), step=5_000,
@@ -582,6 +601,7 @@ def _investments_section(defaults) -> InvestmentProfile:
         ),
         employer_match=employer_match,
         current_roth_ira_balance=float(roth_bal_current),
+        **pension,
     )
     # Preserve fields not exposed in sidebar (partner_salary_growth_rate when solo,
     # annual_roth_ira_contribution, annual_brokerage_contribution)
@@ -1274,6 +1294,7 @@ def build_sidebar() -> FinancialPlan:
         projection_years=int(projection_years),
         retirement=_wd(defaults, "retirement", None),
         college=_wd(defaults, "college", None),
+        notes=_wd(defaults, "notes", ""),
     )
 
     # Persist edits so sections not currently shown retain their values
@@ -1934,7 +1955,7 @@ def _tab_projections(plan, snapshots, projection_engine) -> None:
         "401k Withdrawal": s.annual_retirement_withdrawal,
         "Brokerage Withdrawal": s.annual_brokerage_withdrawal,
         "Roth Withdrawal": s.annual_roth_withdrawal,
-        "Retirement": s.retirement_balance,
+        "Retirement": s.retirement_balance + s.pension_balance,
         "Brokerage": s.brokerage_balance,
         "Home Equity": s.home_equity,
         "HSA": s.hsa_balance,
@@ -2514,6 +2535,7 @@ def render_dashboard(plan: FinancialPlan) -> None:
         "💰 Cash Flow":     lambda: _tab_cash_flow(plan=plan, tax_result=tax_result, monthly_housing=monthly_housing, monthly_lifestyle=monthly_lifestyle, monthly_breathing=monthly_breathing, mortgage_calc=mortgage_calc),
         "🏠 Mortgage":      lambda: _tab_mortgage(plan=plan, mortgage_calc=mortgage_calc),
         "🎯 Tax Strategies": lambda: _tab_tax(plan=plan, snapshots=snapshots, strategy_result=strategy_result, yr1=yr1, tax_result=tax_result, marginal_rate=marginal_rate),
+        "📝 Notes":         lambda: st.markdown(plan.notes or "_No notes yet. Add a `notes:` entry to your YAML config._"),
     }
     labels = list(tab_renderers)
     active = st.segmented_control("View", labels, default=labels[0],
