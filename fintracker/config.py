@@ -185,6 +185,8 @@ _STRATEGIES_SPEC = [
     ("use_roth_ladder", bool, False),
     ("use_backdoor_roth", bool, False),
     ("roth_conversion_annual_amount", float, 0),
+    ("roth_ladder_mode", str, "fill_bracket"),
+    ("roth_ladder_top_rate", float, 0.24),
     # Optional list[str] of account keys; None → engine derives from balances.
     ("retirement_withdrawal_order", _raw, None),
 ]

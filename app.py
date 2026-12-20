@@ -670,6 +670,21 @@ def _backdoor_roth_inputs(d_inc, roth_annual, roth_schedule, investments) -> Inv
         roth_contribution_schedule=_new_phases)
 
 
+_ROTH_LADDERS = {"Off": None, "Pension, 5 equal years": "pension", "Fill a bracket until RMDs": "fill_bracket"}
+
+
+def _roth_ladder_inputs(d_str) -> dict:
+    """Roth conversion ladder: off / pension slices / fill a bracket (+ its top rate)."""
+    mode, names = _wd(d_str, "roth_ladder_mode", "fill_bracket"), list(_ROTH_LADDERS)
+    cur = next((k for k, v in _ROTH_LADDERS.items() if v == (mode if _wd(d_str, "use_roth_ladder", False) else None)), "Off")
+    pick = st.sidebar.selectbox("Roth Conversion Ladder", names, index=names.index(cur),
+                                help="Converts 401k/IRA (incl. rolled pension) to Roth from retirement until RMDs at 75.")
+    rate = _wd(d_str, "roth_ladder_top_rate", 0.24)
+    if _ROTH_LADDERS[pick] == "fill_bracket":  # shown only when it applies
+        rate = st.sidebar.number_input("Ladder: fill up to federal bracket (%)", 10, 37, round(rate * 100), 1) / 100
+    return dict(use_roth_ladder=pick != "Off", roth_ladder_mode=_ROTH_LADDERS[pick] or mode, roth_ladder_top_rate=rate)
+
+
 def _strategies_section(defaults):
     d_str = defaults.strategies if defaults else None
     d_inc = defaults.income if defaults else None
@@ -683,7 +698,7 @@ def _strategies_section(defaults):
         maximize_hsa=st.sidebar.toggle("Maximize HSA", value=_wd(d_str, "maximize_hsa", True)),
         maximize_401k=st.sidebar.toggle("Maximize 401k", value=_wd(d_str, "maximize_401k", True)),
         use_529_state_deduction=st.sidebar.toggle("Use 529 State Deduction", value=_wd(d_str, "use_529_state_deduction", False)),
-        use_roth_ladder=st.sidebar.toggle("Roth Conversion Ladder", value=_wd(d_str, "use_roth_ladder", False)),
+        **_roth_ladder_inputs(d_str),
         use_backdoor_roth=st.sidebar.toggle(
             "Backdoor Roth IRA",
             value=_wd(d_str, "use_backdoor_roth", False),

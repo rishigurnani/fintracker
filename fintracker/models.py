@@ -518,6 +518,9 @@ class StrategyToggles:
     maximize_401k: bool = True
     use_roth_ladder: bool = False
     roth_conversion_annual_amount: float = 0.0
+    # Roth ladder (use_roth_ladder): "pension" | "fill_bracket" — see ProjectionEngine._roth_conversion.
+    roth_ladder_mode: str = "fill_bracket"
+    roth_ladder_top_rate: float = 0.24
 
     # Backdoor Roth IRA strategy.
     # When True: contributes annual_roth_ira_contribution post-tax each year

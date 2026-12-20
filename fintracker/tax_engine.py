@@ -280,6 +280,13 @@ def _standard_deduction(filing_status: FilingStatus, inflation_factor: float = 1
     return _STANDARD_DEDUCTIONS_2024.get(filing_status, 14_600) * inflation_factor
 
 
+def ordinary_bracket_top(rate: float, filing_status: FilingStatus, inflation_factor: float = 1.0) -> float:
+    """Gross ordinary income where the ``rate`` federal bracket ends (bound + std deduction), indexed."""
+    brackets = _FEDERAL_BRACKETS_2024.get(filing_status, _FEDERAL_BRACKETS_2024[FilingStatus.SINGLE])
+    top = next(bound for bound, r in brackets if r >= rate - 1e-9 or bound == float("inf"))
+    return top * inflation_factor + _standard_deduction(filing_status, inflation_factor)
+
+
 def _federal_deduction(filing_status: FilingStatus, state_income_tax: float,
                        deductions: DeductionInputs | None,
                        inflation_factor: float = 1.0) -> float:

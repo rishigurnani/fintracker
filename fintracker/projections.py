@@ -42,7 +42,7 @@ from fintracker.models import (
     HousingProfile, IncomeProfile, InvestmentProfile,
     RetirementProfile, StrategyToggles, by_filing_status,
 )
-from fintracker.tax_engine import TaxEngine, TaxResult, DeductionInputs
+from fintracker.tax_engine import TaxEngine, TaxResult, DeductionInputs, ordinary_bracket_top
 from fintracker.mortgage import MortgageCalculator
 # The Monte Carlo sampling/aggregation harness and the failsafe subsystem live in
 # their own modules; the engine keeps thin delegators to them. MonteCarloResult is
@@ -62,6 +62,7 @@ _SE_TAX_DEDUCTIBLE_SHARE  = 0.9235
 # Max share of a Social Security benefit that is taxable as ordinary income
 # (IRC §86). Retirees with meaningful other income hit this 85% ceiling.
 _SS_TAXABLE_FRACTION      = 0.85
+_PENSION_LADDER_YEARS     = 5      # 'pension' Roth ladder: equal slices over this many years
 _QBI_PHASEOUT_SINGLE      = 191_950
 _QBI_PHASEOUT_MFJ         = 383_900
 _AOTC_MAX_CREDIT          = 2_500
@@ -321,8 +322,9 @@ class EngineState:
 
     # Cash balance pension; rolled into retirement_balance at retirement.
     pension_balance: float = 0.0
-    # This year's required minimum distribution, and the ordinary income it plus
-    # taxable Social Security stack into the brackets/MAGI. Set by _take_rmd().
+    pension_rolled: float = 0.0   # pension rolled into the 401k at retirement (for the Roth ladder)
+    # This year's required minimum distribution, and the ordinary income it, any Roth
+    # conversion and taxable Social Security stack into brackets/MAGI (_retirement_distributions).
     rmd: float = 0.0
     retirement_ordinary: float = 0.0
     # Bracket-based tax rate on the next 401k/IRA dollars (None until first computed).
@@ -933,7 +935,6 @@ class ProjectionEngine:
         state.realized_gains_ytd = 0.0   # reset the year's realized-gains tally
         state.purchase_taxable_wd = 0.0  # reset the year's purchase-driven 401k draw
         state.purchase_roth_wd = 0.0     # reset the year's purchase-driven Roth draw
-        self._take_rmd(state, year)
         for ev in p.events_for_year(year):
 
             if ev.marriage:
@@ -986,6 +987,7 @@ class ProjectionEngine:
                 self._apply_home_purchase(state, ev, _amort_cache)
 
         self._apply_auto_retirement(state, year)
+        self._retirement_distributions(state, year)   # after retiring: income is final
 
     def _apply_auto_retirement(self, state: EngineState, year: int) -> None:
         """Stop earned income when the primary reaches retirement_age.
@@ -1013,7 +1015,7 @@ class ProjectionEngine:
         # Cash balance pension: lump-sum rollover into the 401k/IRA, from which it
         # is drawn down and taxed like any other pre-tax balance.
         state.retirement_balance += state.pension_balance
-        state.pension_balance = 0.0
+        state.pension_rolled, state.pension_balance = state.pension_balance, 0.0
         if state.is_working:
             state.is_working = False
             state.income_primary = 0.0
@@ -1386,16 +1388,31 @@ class ProjectionEngine:
         primary, partner = self._ss_split_for_year(year, inflation_factor, tax_rate)
         return primary + partner
 
-    def _take_rmd(self, state: EngineState, year: int) -> None:
-        """From RMD_START_AGE the prior year-end 401k/IRA balance / the IRS Uniform
-        Lifetime divisor leaves the account as ordinary income (spendable cash); also
-        sets the year's retirement ordinary income (RMD + taxable Social Security)."""
+    def _retirement_distributions(self, state: EngineState, year: int) -> None:
+        """RMD (prior year-end 401k/IRA / IRS Uniform Lifetime divisor; spendable) and Roth-ladder
+        conversion (taxed, not spendable); with taxable SS they set retirement_ordinary."""
         age = self._age_in_year(year)
         idx = None if age is None or age < RMD_START_AGE else min(age - RMD_START_AGE, len(RMD_DIVISORS) - 1)
         state.rmd = max(0.0, state.retirement_balance) / RMD_DIVISORS[idx] if idx is not None else 0.0
-        state.retirement_balance -= state.rmd
-        state.retirement_ordinary = state.rmd + _SS_TAXABLE_FRACTION * self._social_security_for_year(
-            year, state.cumulative_inflation, 0.0)
+        taxable_ss = _SS_TAXABLE_FRACTION * self._social_security_for_year(year, state.cumulative_inflation, 0.0)
+        conv = min(self._roth_conversion(state, age, state.rmd + taxable_ss), max(0.0, state.retirement_balance - state.rmd))
+        state.retirement_balance -= state.rmd + conv
+        state.roth_ira_balance += conv
+        state.roth_contribution_basis += conv
+        state.roth_vested_basis += conv   # converted past 59½: penalty-free
+        state.retirement_ordinary = state.rmd + taxable_ss + conv
+
+    def _roth_conversion(self, state: EngineState, age: Optional[int], other_ordinary: float) -> float:
+        """Conversion wanted from retirement until RMDs: 'pension' = rolled pension in equal slices;
+        'fill_bracket' = room to the top of roth_ladder_top_rate above wages, RMD and taxable SS."""
+        s, rp = self._plan.strategies, self._plan.retirement
+        in_window = rp is not None and age is not None and rp.retirement_age <= age < RMD_START_AGE
+        if not (s.use_roth_ladder and in_window):
+            return 0.0
+        if s.roth_ladder_mode == "pension":
+            return state.pension_rolled / _PENSION_LADDER_YEARS if age < rp.retirement_age + _PENSION_LADDER_YEARS else 0.0
+        top = ordinary_bracket_top(s.roth_ladder_top_rate, state.filing_status, state.cumulative_inflation)
+        return max(0.0, top - state.gross_income - other_ordinary)
 
     def _wd_rate(self, state: EngineState) -> float:
         """Tax rate on pre-tax 401k/IRA draws: the bracket rate _compute_year sets,

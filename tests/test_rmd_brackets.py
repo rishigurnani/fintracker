@@ -29,5 +29,5 @@ def test_rmd_starts_at_75_and_is_stacked_on_social_security_in_brackets(age, rmd
 def test_rmd_and_taxable_social_security_count_in_magi():
     eng = ProjectionEngine(_plan(75))
     state = eng._initial_state()
-    eng._take_rmd(state, 1)
+    eng._retirement_distributions(state, 1)
     assert eng._magi_for_irmaa(state, 0.0) == pytest.approx(1_000_000 / 24.6 + 0.85 * SS)
