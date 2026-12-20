@@ -49,6 +49,7 @@ def test_still_working_past_59_can_tap_401k():
     funds a deficit the brokerage can't cover."""
     s = _y1(_plan(current_age=60, retirement_age=65, annual_rent=40_000,
                   brokerage=0.0, retirement=1_000_000))
-    assert s.annual_retirement_withdrawal == pytest.approx(40_000, rel=1e-6)  # 0% wd tax
-    assert s.retirement_balance == pytest.approx(960_000, rel=1e-6)
+    # Grossed up at the bracket rate stacked on wages: net of its tax it covers the $40k.
+    assert s.annual_retirement_withdrawal - s.annual_retirement_withdrawal_tax == pytest.approx(40_000, rel=1e-6)
+    assert s.retirement_balance == pytest.approx(1_000_000 - s.annual_retirement_withdrawal, rel=1e-6)
     assert s.brokerage_balance == pytest.approx(0.0, abs=1.0)          # not driven negative

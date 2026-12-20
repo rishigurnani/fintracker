@@ -532,9 +532,9 @@ class StrategyToggles:
     # retirement the legacy waterfall (cash → Roth basis → brokerage) is used and
     # the 401k/IRA is never touched. Valid keys (see projections.WITHDRAWAL_SOURCES):
     #   "cash_buffer", "uninvested_cash", "retirement_401k", "brokerage", "roth_basis"
-    # 401k/IRA withdrawals are taxed as ordinary income at
-    # RetirementProfile.retirement_withdrawal_tax_rate (grossed up so the net still
-    # funds the deficit) and count toward MAGI for Medicare IRMAA.
+    # 401k/IRA withdrawals are ordinary income taxed at the real bracket rate, stacked
+    # on wages + taxable SS + RMD (grossed up so the net still funds the deficit),
+    # and count toward MAGI for Medicare IRMAA.
     # Any valid source omitted from the list is appended (so nothing is left
     # unspendable); unknown keys are ignored.
     # When None (default), the engine picks the order from the starting balances:
@@ -579,7 +579,7 @@ class RetirementProfile:
     # Set these to see Roth's genuine advantage over 401k/brokerage.
     # Defaults to 0% (no tax adjustment) for backward compatibility.
     # Typical values: 401k ~22-32% (ordinary income); brokerage ~15-20% (cap gains).
-    retirement_withdrawal_tax_rate: float = 0.0   # applied to 401k/IRA balance
+    retirement_withdrawal_tax_rate: float = 0.0   # readiness haircut on 401k/IRA (sim uses brackets)
     capital_gains_tax_rate: float = 0.0           # applied to brokerage balance
 
     # Medicare — modelled as a recurring healthcare cost once the primary reaches

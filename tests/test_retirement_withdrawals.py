@@ -126,10 +126,10 @@ class TestRetirementDrawdown:
         snaps = _project(_ret_plan(brokerage=50_000, retirement=500_000,
                                    wd_rate=0.25, order=list(_ORDER_BRACKET_FILL)))
         y2 = snaps[1]
-        # $12k net need → 12k/0.75 = 16k pre-tax withdrawal, $4k tax.
-        assert y2.annual_retirement_withdrawal == pytest.approx(16_000)
-        assert y2.annual_retirement_withdrawal_tax == pytest.approx(4_000)
-        assert y2.retirement_balance == pytest.approx(484_000)
+        # $12k net need, grossed up at the bracket rate (≈0 here: under the standard deduction).
+        wd, wd_tax = y2.annual_retirement_withdrawal, y2.annual_retirement_withdrawal_tax
+        assert wd - wd_tax == pytest.approx(12_000) and wd_tax < 0.25 * wd
+        assert y2.retirement_balance == pytest.approx(500_000 - wd)
 
     def test_conventional_order_spends_brokerage_first(self):
         snaps = _project(_ret_plan(brokerage=50_000, retirement=500_000,

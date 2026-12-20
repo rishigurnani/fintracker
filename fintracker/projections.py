@@ -34,7 +34,7 @@ from fintracker.constants import (
     ROTH_PHASEOUT_SINGLE, ROTH_PHASEOUT_MFJ, SS_WAGE_BASE,
     HOME_SALE_EXCLUSION_SINGLE, HOME_SALE_EXCLUSION_MFJ,
     EXCESS_BUSINESS_LOSS_LIMIT_SINGLE, EXCESS_BUSINESS_LOSS_LIMIT_MFJ,
-    irmaa_annual_surcharge, limit_401k,
+    RMD_START_AGE, RMD_DIVISORS, irmaa_annual_surcharge, limit_401k,
 )
 from fintracker.finance_math import linear_phaseout, monthly_amortized_payment
 from fintracker.models import (
@@ -321,6 +321,12 @@ class EngineState:
 
     # Cash balance pension; rolled into retirement_balance at retirement.
     pension_balance: float = 0.0
+    # This year's required minimum distribution, and the ordinary income it plus
+    # taxable Social Security stack into the brackets/MAGI. Set by _take_rmd().
+    rmd: float = 0.0
+    retirement_ordinary: float = 0.0
+    # Bracket-based tax rate on the next 401k/IRA dollars (None until first computed).
+    wd_tax_rate: Optional[float] = None
 
     # Failsafes (conditional events). `fired_failsafes` latches names that have
     # already triggered on this path (one-shot). `active_failsafes` holds the
@@ -927,6 +933,7 @@ class ProjectionEngine:
         state.realized_gains_ytd = 0.0   # reset the year's realized-gains tally
         state.purchase_taxable_wd = 0.0  # reset the year's purchase-driven 401k draw
         state.purchase_roth_wd = 0.0     # reset the year's purchase-driven Roth draw
+        self._take_rmd(state, year)
         for ev in p.events_for_year(year):
 
             if ev.marriage:
@@ -1110,9 +1117,11 @@ class ProjectionEngine:
         # larger of these and the standard deduction. Shared by the income-tax and
         # capital-gains calls so both see the same deduction.
         deductions = self._itemized_deductions(state, year, inf_f)
+        # Taxable SS + RMD: ordinary income stacked on wages in the brackets, no FICA (as business profit).
+        extra_ordinary = biz_taxable + state.retirement_ordinary
         tax, aotc, tax_breakdown = self._tax_and_credits(
             state, year, hsa, k401, r529, inf_f, deductions,
-            business_taxable_income=biz_taxable)
+            business_taxable_income=extra_ordinary)
 
         # Roth IRA contribution (post-tax — no deduction, reduces net income).
         # Limit: $7,000/person × (2 if married), fixed nominal dollars. A *direct*
@@ -1136,7 +1145,7 @@ class ProjectionEngine:
         # SE tax and the solo-401k are already netted inside biz_net, and the income
         # tax on business profit is folded into `tax` (see _tax_and_credits), so they
         # must NOT be subtracted again here — the old line double-counted both.
-        net_income = state.gross_income + biz_net - tax - hsa - k401 - partner_k401 - roth_contrib
+        net_income = state.gross_income + biz_net + state.rmd - tax - hsa - k401 - partner_k401 - roth_contrib
 
         # --- Expenses ---
         housing_cost, home_equity, home_value, eoy_mortgage = self._housing(state, year, inf_f)
@@ -1180,7 +1189,7 @@ class ProjectionEngine:
         preferential_tax = self._tax.capital_gains_tax(
             preferential_income, tmp_inc, tmp_inv, p.strategies,
             num_children=state.num_children, inflation_factor=inf_f, deductions=deductions,
-            gross_income_override=state.gross_income + biz_taxable)
+            gross_income_override=state.gross_income + extra_ordinary)
 
         # Net Investment Income Tax (3.8%): realized gains + dividends are net
         # investment income, taxed where MAGI clears the statutory threshold. Uses
@@ -1211,13 +1220,10 @@ class ProjectionEngine:
         hsa_remaining    = max(0.0, hsa_available - hsa_medical_paid) if retired else 0.0
 
         # Social Security (primary + partner) is spendable retirement income
-        # (nominal, after-tax), so it reduces what the portfolio must cover — the
-        # same benefit the readiness gauge nets out, now flowing through the
-        # year-by-year sim (and thus the Monte Carlo), grown by the realized
-        # inflation path (its COLA).
-        rp_ss = self._plan.retirement
-        ss_income = self._social_security_for_year(
-            year, inf_f, rp_ss.retirement_withdrawal_tax_rate if rp_ss else 0.0)
+        # (nominal, gross: its tax is in `tax` above), so it reduces what the
+        # portfolio must cover — flowing through the year-by-year sim (and thus the
+        # Monte Carlo), grown by the realized inflation path (its COLA).
+        ss_income = self._social_security_for_year(year, inf_f, 0.0)
 
         # Breathing room excluding Medicare (which depends on MAGI, resolved below).
         # The HSA-funded slice of medical is added back: it is paid from the HSA,
@@ -1235,6 +1241,10 @@ class ProjectionEngine:
             - car_operating
             - cap_gains_tax
         )
+        if self._is_penalty_free(year):  # bracket rate over the band a 401k draw for this deficit fills
+            step = max(-base_breathing_room, 1_000 * inf_f)
+            state.wd_tax_rate = (self._tax_and_credits(state, year, hsa, k401, r529, inf_f, deductions,
+                                 business_taxable_income=extra_ordinary + step)[0] - tax) / step
 
         # Medicare + IRMAA (65+) is a healthcare cost folded into the lifestyle
         # bucket. IRMAA depends on MAGI, which depends on the 401k/IRA withdrawal
@@ -1331,12 +1341,8 @@ class ProjectionEngine:
             annual_self_ltc_cost=self_ltc,
             annual_medicare_cost=medicare_cost,
             annual_car_operating_cost=car_operating,
-            annual_retirement_withdrawal=g.taxable_withdrawal + state.purchase_taxable_wd,
-            annual_retirement_withdrawal_tax=(
-                g.withdrawal_tax
-                + state.purchase_taxable_wd * (
-                    p.retirement.retirement_withdrawal_tax_rate if p.retirement else 0.0)
-            ),
+            annual_retirement_withdrawal=g.taxable_withdrawal + state.purchase_taxable_wd + state.rmd,
+            annual_retirement_withdrawal_tax=g.withdrawal_tax + state.purchase_taxable_wd * self._wd_rate(state),
             annual_brokerage_withdrawal=g.brokerage_withdrawal,
             annual_roth_withdrawal=g.roth_withdrawal + state.purchase_roth_wd,
             annual_life_insurance_payout=life_payout,
@@ -1379,6 +1385,23 @@ class ProjectionEngine:
         """Household (primary + partner) SS — shared by the sim and the readiness gauge."""
         primary, partner = self._ss_split_for_year(year, inflation_factor, tax_rate)
         return primary + partner
+
+    def _take_rmd(self, state: EngineState, year: int) -> None:
+        """From RMD_START_AGE the prior year-end 401k/IRA balance / the IRS Uniform
+        Lifetime divisor leaves the account as ordinary income (spendable cash); also
+        sets the year's retirement ordinary income (RMD + taxable Social Security)."""
+        age = self._age_in_year(year)
+        idx = None if age is None or age < RMD_START_AGE else min(age - RMD_START_AGE, len(RMD_DIVISORS) - 1)
+        state.rmd = max(0.0, state.retirement_balance) / RMD_DIVISORS[idx] if idx is not None else 0.0
+        state.retirement_balance -= state.rmd
+        state.retirement_ordinary = state.rmd + _SS_TAXABLE_FRACTION * self._social_security_for_year(
+            year, state.cumulative_inflation, 0.0)
+
+    def _wd_rate(self, state: EngineState) -> float:
+        """Tax rate on pre-tax 401k/IRA draws: the bracket rate _compute_year sets,
+        else (before the first penalty-free year) the flat retirement_withdrawal_tax_rate."""
+        rp = self._plan.retirement
+        return state.wd_tax_rate if state.wd_tax_rate is not None else (rp.retirement_withdrawal_tax_rate if rp else 0.0)
 
     def _death_year(self) -> Optional[int]:
         """The *planning* death year — projection year the primary reaches
@@ -1802,6 +1825,7 @@ class ProjectionEngine:
             + max(0.0, state.realized_gains_ytd)
             + max(0.0, taxable_withdrawal)
             + max(0.0, state.purchase_taxable_wd)   # 401k tapped for a lump-sum purchase
+            + state.retirement_ordinary             # taxable Social Security + RMD
         )
 
     def _medicare(self, state: EngineState, year: int, magi: float,
@@ -1855,8 +1879,7 @@ class ProjectionEngine:
 
         penalty_free = self._is_penalty_free(year)
         order    = self._withdrawal_order(penalty_free)
-        wd_rate  = (self._plan.retirement.retirement_withdrawal_tax_rate
-                    if self._plan.retirement else 0.0)
+        wd_rate  = self._wd_rate(state)
         ret_grown  = state.retirement_balance * (1 + mkt) + k401_total + partner_k401
         brok_grown = state.brokerage_balance * (1 + mkt) + brokerage_inflow
         roth_avail = state.roth_ira_balance if penalty_free else state.roth_vested_basis
@@ -2077,8 +2100,7 @@ class ProjectionEngine:
         if amount <= 0:
             return
         penalty_free = self._is_penalty_free(year)
-        wd_rate = (self._plan.retirement.retirement_withdrawal_tax_rate
-                   if self._plan.retirement else 0.0)
+        wd_rate = self._wd_rate(state)
         # Same pure waterfall engine as operating deficits, on the pre-growth
         # balances, in the purchase order (brokerage first). _available_sources
         # gates the 401k to 59½ and floors a negative brokerage at 0. Past 59½ the
@@ -2295,8 +2317,7 @@ class ProjectionEngine:
             # income (grossed up) — see _fund_deficit / _withdrawal_order.
             penalty_free = self._is_penalty_free(year)
             order   = self._withdrawal_order(penalty_free)
-            wd_rate = (self._plan.retirement.retirement_withdrawal_tax_rate
-                       if self._plan.retirement else 0.0)
+            wd_rate = self._wd_rate(state)
             # Past 59½ the whole Roth (basis + earnings) is a qualified, tax-free
             # distribution; before then only the contribution basis is penalty-free,
             # so earnings stay locked.
