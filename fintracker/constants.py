@@ -60,6 +60,9 @@ ROTH_PHASEOUT_MFJ = (250_000, 260_000)     # MAGI phase-out (married filing join
 # with average wages each year in reality, so callers inflation-index it.
 SS_WAGE_BASE = 192_300
 
+# --- Mortgage interest: deductible on this much home debt, single or joint. Permanent, not indexed. ---
+MORTGAGE_INTEREST_DEBT_LIMIT = 750_000
+
 # --- SALT deduction cap ---
 def salt_deduction_cap(tax_year: int) -> float:
     """State-and-local-tax deduction cap: $40,000 in 2025, up 1% a year through 2029, then a

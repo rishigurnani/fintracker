@@ -32,7 +32,7 @@ import numpy as np
 from fintracker.constants import (
     HSA_LIMIT_SINGLE, HSA_LIMIT_FAMILY, LIMIT_SOLO_401K, ROTH_IRA_LIMIT,
     ROTH_PHASEOUT_SINGLE, ROTH_PHASEOUT_MFJ, SS_WAGE_BASE,
-    HOME_SALE_EXCLUSION_SINGLE, HOME_SALE_EXCLUSION_MFJ,
+    HOME_SALE_EXCLUSION_SINGLE, HOME_SALE_EXCLUSION_MFJ, MORTGAGE_INTEREST_DEBT_LIMIT,
     EXCESS_BUSINESS_LOSS_LIMIT_SINGLE, EXCESS_BUSINESS_LOSS_LIMIT_MFJ,
     RMD_START_AGE, RMD_DIVISORS, TAX_YEAR, dollars_401k, irmaa_annual_surcharge, limit_401k, tax_index,
 )
@@ -1695,7 +1695,8 @@ class ProjectionEngine:
         end   = state.amort_lookup.get(mortgage_yr, begin)
         principal_paid = max(0.0, begin - end)
         annual_pi = mc.monthly_pi_payment() * 12
-        return max(0.0, annual_pi - principal_paid)
+        deductible_share = min(1.0, MORTGAGE_INTEREST_DEBT_LIMIT / max(1.0, (begin + end) / 2))
+        return max(0.0, annual_pi - principal_paid) * deductible_share
 
     def _itemized_deductions(self, state: EngineState, year: int, inf_f: float) -> DeductionInputs:
         """Year's itemizable federal deductions: mortgage interest + property tax.

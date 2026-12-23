@@ -70,6 +70,17 @@ class TestItemizedDeductions:
             deductions=DeductionInputs(mortgage_interest=2_000, property_tax=1_000))
         assert tiny.federal_income_tax == pytest.approx(std.federal_income_tax)
 
+    @pytest.mark.parametrize("price, share", [(500_000, 1.0), (1_250_000, 0.75)])
+    def test_interest_is_deductible_on_750k_of_debt(self, price, share):
+        """A $400k loan deducts all of its first-year interest; a $1M loan about 75%."""
+        engine = ProjectionEngine(make_plan(projection_years=1, timeline_events=[TimelineEvent(
+            1, "Home", buy_home=True, new_home_price=price, new_home_down_payment=price * 0.2, new_home_interest_rate=0.06)]))
+        state, snap = next(engine.iter_years())
+        loan, end = price * 0.8, snap.mortgage_balance
+        state.mortgage_balance = loan
+        interest = state.mortgage_calc.monthly_pi_payment() * 12 - (loan - end)
+        assert engine._mortgage_interest_for_year(state, 1) == pytest.approx(interest * share, rel=0.01)
+
     def test_none_deductions_is_standard_only(self):
         """Passing no deductions is identical to the pre-change standard-only path."""
         a = self.engine.calculate(self.income, self.inv, self.strat)
