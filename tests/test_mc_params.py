@@ -24,10 +24,10 @@ _PARAMS_ONLY = (
     "st.session_state['mc'] = app._mc_simulation_params(make_plan())\n"
 )
 
-# Every keyword the caller unpacks into run_monte_carlo (+ the death-age range).
+# Every keyword the caller unpacks into run_monte_carlo.
 _CONTRACT = {
     "n_sims", "use_hist", "use_hist_inf", "mkt_std", "inf_std", "sg_std",
-    "mc_seed", "block_bs", "mean_block", "death_age_min", "death_age_max",
+    "mc_seed", "block_bs", "mean_block",
 }
 
 

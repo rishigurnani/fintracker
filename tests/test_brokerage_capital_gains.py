@@ -166,11 +166,11 @@ class TestDividendAndGainShareOnePreferentialStack:
 
     @staticmethod
     def _straddle_plan():
-        # Single filer, zero ordinary income → the full $47,025 (2024) 0% LTCG band
+        # Single filer, zero ordinary income → the full $51,050 0% LTCG band
         # is open. Brokerage of $300k grows 20% in year 1 (→ $60k of gains); a $120k
         # expense in year 2 realizes exactly $20k of gain, and a 15% dividend yield
         # on the $240k post-sale balance throws off $36k. Each item alone ($20k, $36k)
-        # stays under $47,025 (→ 0% taxed separately — the old bug's answer), but
+        # stays under $51,050 (→ 0% taxed separately — the old bug's answer), but
         # together ($56k) they cross the breakpoint, so the correct tax is positive.
         return make_plan(
             income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
@@ -185,10 +185,10 @@ class TestDividendAndGainShareOnePreferentialStack:
 
     def test_combined_stack_is_taxed_when_each_part_alone_would_not_be(self):
         snaps = ProjectionEngine(self._straddle_plan()).run_deterministic()
-        # Year 1: a $45k dividend, still under the $47,025 0% top, no realized gain → $0.
+        # Year 1: a $45k dividend, still under the $51,050 0% top, no realized gain → $0.
         assert snaps[0].annual_capital_gains_tax == pytest.approx(0.0, abs=1)
         # Year 2: $20k gain + $36k dividend straddle the 0% top together. The old
-        # split-call bug returned $0 here; the combined stack taxes the $8,975 above
-        # $47,025 at 15% → ~$1,346.
+        # split-call bug returned $0 here; the combined stack taxes the $4,950 above
+        # $51,050 at 15% → ~$742.
         assert snaps[1].annual_capital_gains_tax > 0.0
-        assert snaps[1].annual_capital_gains_tax == pytest.approx(1_346.25, abs=5)
+        assert snaps[1].annual_capital_gains_tax == pytest.approx(742.5, abs=5)

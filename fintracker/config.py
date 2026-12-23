@@ -22,14 +22,16 @@ of back-compat aliases) need bespoke handling on top of the specs.
 """
 from __future__ import annotations
 
+from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 
 import yaml
 
 from fintracker.models import (
-    BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile, EmployerMatch, MatchTier, KidCarProfile, CollegeProfile, RothContributionPhase, FilingStatus, RetirementProfile, State,
+    BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile, EmployerMatch, MatchTier, KidCarProfile, CollegeProfile, FilingStatus, RetirementProfile, State,
     IncomeProfile, HousingProfile, LifestyleProfile,
-    InvestmentProfile, StrategyToggles, TimelineEvent, FinancialPlan,
+    InvestmentProfile, StrategyToggles, Deadline, TimelineEvent, FinancialPlan, EVENT_AMOUNTS,
     Failsafe, FailsafeCondition, FailsafeAction,
 )
 from fintracker.social_security import estimate_annual_benefit
@@ -56,6 +58,11 @@ def _opt_falsy(cast):
     optional home-purchase amounts.
     """
     return lambda v: cast(v) if v else None
+
+
+def _date(v):
+    """Optional date; YAML yields a ``date`` for a bare value and a str for a quoted one."""
+    return None if v is None else date.fromisoformat(str(v))
 
 
 def _build(cls, d, spec, **extra):
@@ -102,6 +109,16 @@ def _dump(obj, spec):
 # Tuple: (name, load_cast, default[, dump_transform])
 # ---------------------------------------------------------------------------
 
+_PLAN_SPEC = [
+    ("birthday", _date, None),
+    ("partner_birthday", _date, None),
+    ("reference_year", _opt(int), None),
+    ("lock_to_reference", bool, False),
+    ("balances_as_of", _date, None),
+    ("costs_year", _opt(int), None),
+    ("projection_years", int, 30),
+]
+
 _INCOME_SPEC = [
     ("gross_annual_income", float, 100_000),
     ("filing_status", FilingStatus, "single", lambda e: e.value),
@@ -130,6 +147,7 @@ _LIFESTYLE_SPEC = [
     ("num_children", int, 0),
     ("num_pets", int, 0),
     ("annual_pet_cost", float, 0),
+    ("pets_until_age", _opt(int), None),
     ("annual_medical_oop", float, 3_000),
     ("medical_auto_scale", bool, True),
     ("medical_spouse_multiplier", float, 1.8),
@@ -154,6 +172,7 @@ _INVESTMENTS_SPEC = [
     ("current_brokerage_balance", float, 0),
     ("one_time_upcoming_expenses", float, 0),
     ("annual_401k_contribution", float, 23_000),
+    ("min_401k_pct", float, 0.0),
     ("partner_annual_401k_contribution", float, 0),
     ("annual_roth_ira_contribution", float, 0),
     ("annual_hsa_contribution", float, 4_150),
@@ -173,6 +192,8 @@ _INVESTMENTS_SPEC = [
     ("cash_buffer_months", float, 0.0),
     ("compounding_period_months", float, 12.0),
     ("current_roth_ira_balance", float, 0.0),
+    ("current_hsa_balance", float, 0.0),
+    ("current_529_balance", float, 0.0),
     ("current_pension_balance", float, 0.0),
     ("pension_pay_credit_pct", float, 0.0),
     ("pension_interest_rate", float, 0.052),
@@ -192,7 +213,6 @@ _STRATEGIES_SPEC = [
 ]
 
 _RETIREMENT_SPEC = [
-    ("current_age", int, 35),
     ("work_start_age", int, 22),
     ("retirement_age", int, 65),
     ("desired_annual_income", float, 80_000),
@@ -203,7 +223,6 @@ _RETIREMENT_SPEC = [
     # fields below, so the YAML never carries a hand-entered dollar amount.
     ("social_security_claim_age", _opt(int), None),
     ("partner_social_security_claim_age", _opt(int), None),
-    ("partner_current_age", _opt(int), None),
     ("social_security_haircut", float, 1.0),
     ("retirement_withdrawal_tax_rate", float, 0.0),
     ("capital_gains_tax_rate", float, 0.0),
@@ -244,7 +263,7 @@ _BUSINESS_SPEC = [
     ("ownership_pct", float, 1.0),
 ]
 
-# Flat car fields; kids_car (nested) and first_purchase_years (list) are extra.
+# Flat car fields; kids_car (nested) and next_purchase_years (list) are extra.
 _CAR_SPEC = [
     ("car_price", float, 25_000),
     ("down_payment", float, 5_000),
@@ -272,6 +291,7 @@ _KID_CAR_SPEC = [
 _EVENT_SPEC = [
     ("year", int, 0),
     ("description", str, ""),
+    ("deadline", _opt(lambda d: Deadline(_date(d["date"]), str(d.get("reason") or ""))), None, asdict),
     ("income_change", _raw, None),
     ("partner_income_change", _raw, None),
     ("stop_working", bool, False),
@@ -325,7 +345,6 @@ _FAILSAFE_SPEC = [
 ]
 
 _CHILDCARE_PHASE_SPEC = [("age_start", int, 0), ("age_end", int, 0), ("monthly_cost", float, 0.0)]
-_ROTH_PHASE_SPEC = [("year_start", int, 0), ("year_end", int, 0), ("annual_amount", float, 0.0)]
 _MATCH_TIER_SPEC = [("match_pct", float, 0.0), ("up_to_pct_of_salary", float, 0.0)]
 
 
@@ -384,6 +403,22 @@ def _auto_estimate_ss(rp: RetirementProfile, income: IncomeProfile) -> None:
         credits=credits, haircut=rp.social_security_haircut)
 
 
+def fill_derived(plan: FinancialPlan) -> None:
+    """Check the reference year; derive each person's age this year and Social Security."""
+    this_year, rp = date.today().year, plan.retirement
+    if plan.lock_to_reference and not 0 < (plan.reference_year or 0) <= this_year:
+        raise ValueError("`lock_to_reference: true` needs a `reference_year` no later than this year.")
+    if rp is None:
+        return
+    if plan.birthday is None:
+        raise ValueError("Add `birthday: YYYY-MM-DD` at the top of your YAML file. It replaces "
+                         "`retirement.current_age`, which is no longer supported (likewise "
+                         "`partner_birthday` for `partner_current_age`).")
+    rp.current_age = this_year - plan.birthday.year
+    rp.partner_current_age = this_year - plan.partner_birthday.year if plan.partner_birthday else None
+    _auto_estimate_ss(rp, plan.income)
+
+
 def _dict_to_plan(d: dict) -> FinancialPlan:
     income   = _build(IncomeProfile, d.get("income", {}), _INCOME_SPEC)
     housing  = _build(HousingProfile, d.get("housing", {}), _HOUSING_SPEC)
@@ -396,6 +431,9 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
     )
 
     inv_d = d.get("investments", {})
+    if inv_d.get("roth_contribution_schedule"):
+        raise ValueError("`roth_contribution_schedule` is no longer supported. Set "
+                         "`annual_roth_ira_contribution` in timeline_events instead.")
     s_d   = d.get("strategies", {})
     # auto_invest_surplus lives in investments:; read from strategies: for back-compat
     auto_invest = inv_d.get("auto_invest_surplus", s_d.get("auto_invest_surplus", True))
@@ -404,11 +442,6 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
         auto_invest_surplus=bool(auto_invest),
         employer_match=(_dict_to_employer_match(inv_d["employer_match"])
                         if "employer_match" in inv_d else None),
-        roth_contribution_schedule=(
-            [_build(RothContributionPhase, p, _ROTH_PHASE_SPEC)
-             for p in inv_d["roth_contribution_schedule"]]
-            if "roth_contribution_schedule" in inv_d else None
-        ),
     )
 
     strategies = _build(StrategyToggles, s_d, _STRATEGIES_SPEC)
@@ -416,10 +449,8 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
     failsafes = [_dict_to_failsafe(f) for f in d.get("failsafes", [])]
 
     retirement = _build(RetirementProfile, d["retirement"], _RETIREMENT_SPEC) if "retirement" in d else None
-    if retirement is not None:
-        _auto_estimate_ss(retirement, income)
-
-    return FinancialPlan(
+    plan = _build(
+        FinancialPlan, d, _PLAN_SPEC,
         income=income,
         housing=housing,
         lifestyle=lifestyle,
@@ -427,19 +458,21 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
         strategies=strategies,
         timeline_events=events,
         failsafes=failsafes,
-        projection_years=int(d.get("projection_years", 30)),
         retirement=retirement,
         college=_build(CollegeProfile, d["college"], _COLLEGE_SPEC) if "college" in d else None,
         car=_dict_to_car(d["car"]) if "car" in d else None,
         business=_build(BusinessProfile, d["business"], _BUSINESS_SPEC) if "business" in d else None,
         notes=str(d.get("notes") or ""),
     )
+    fill_derived(plan)
+    return plan
 
 
 def _dict_to_event(e: dict) -> TimelineEvent:
     # home_price_override is a load-only back-compat alias, so it lives outside the spec.
     return _build(TimelineEvent, e, _EVENT_SPEC,
-                  home_price_override=e.get("home_price_override"))
+                  home_price_override=e.get("home_price_override"),
+                  amounts={k: float(e[k]) for k in EVENT_AMOUNTS if e.get(k) is not None})
 
 
 def _dict_to_failsafe(f: dict) -> Failsafe:
@@ -497,11 +530,11 @@ def _dict_to_employer_match(em: dict) -> EmployerMatch:
 
 def _dict_to_car(c: dict) -> CarProfile:
     kc_d = c.get("kids_car")
-    fpy = c.get("first_purchase_years")
+    fpy = c.get("next_purchase_years")
     return _build(
         CarProfile, c, _CAR_SPEC,
         kids_car=_build(KidCarProfile, kc_d, _KID_CAR_SPEC) if kc_d else None,
-        first_purchase_years=[int(y) for y in fpy] if fpy else None,
+        next_purchase_years=[int(y) for y in fpy] if fpy else None,
     )
 
 
@@ -512,10 +545,6 @@ def _dict_to_car(c: dict) -> CarProfile:
 def _plan_to_dict(plan: FinancialPlan) -> dict:
     investments = _dump(plan.investments, _INVESTMENTS_SPEC)
     investments["auto_invest_surplus"] = plan.investments.auto_invest_surplus
-    if plan.investments.roth_contribution_schedule:
-        investments["roth_contribution_schedule"] = [
-            _dump(p, _ROTH_PHASE_SPEC) for p in plan.investments.roth_contribution_schedule
-        ]
     if plan.investments.employer_match:
         em = plan.investments.employer_match
         investments["employer_match"] = {
@@ -532,13 +561,13 @@ def _plan_to_dict(plan: FinancialPlan) -> dict:
         }
 
     d: dict = {
-        "projection_years": plan.projection_years,
+        **_dump(plan, _PLAN_SPEC),
         "income": _dump(plan.income, _INCOME_SPEC),
         "housing": _dump(plan.housing, _HOUSING_SPEC),
         "lifestyle": lifestyle,
         "investments": investments,
         "strategies": _dump(plan.strategies, _STRATEGIES_SPEC),
-        "timeline_events": [_dump(e, _EVENT_SPEC) for e in plan.timeline_events],
+        "timeline_events": [{**_dump(e, _EVENT_SPEC), **e.amounts} for e in plan.timeline_events],
     }
 
     if plan.notes:
@@ -551,7 +580,7 @@ def _plan_to_dict(plan: FinancialPlan) -> dict:
         d["business"] = _dump(plan.business, _BUSINESS_SPEC)
     if plan.car:
         car_d = _dump(plan.car, _CAR_SPEC)
-        car_d["first_purchase_years"] = plan.car.first_purchase_years
+        car_d["next_purchase_years"] = plan.car.next_purchase_years
         if plan.car.kids_car:
             car_d["kids_car"] = _dump(plan.car.kids_car, _KID_CAR_SPEC)
         d["car"] = car_d

@@ -50,10 +50,10 @@ class TestLimit401kHelper:
 class TestAgeAware401kInProjection:
 
     def test_under_50_caps_stated_contribution_to_base(self):
-        """A 35-year-old stating $30,500 is capped to the $23,000 base limit."""
+        """A 35-year-old stating $40,000 is capped to the base limit."""
         plan = make_plan(
             investments=investments(current_liquid_cash=500_000,
-                                    annual_401k_contribution=30_500),
+                                    annual_401k_contribution=40_000),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=True),
             retirement=_retirement(35),
             projection_years=3,
@@ -61,10 +61,10 @@ class TestAgeAware401kInProjection:
         assert all(c == pytest.approx(LIMIT_401K, abs=1) for c in _contribs(plan))
 
     def test_over_50_allows_catchup_contribution(self):
-        """A 55-year-old stating $30,500 keeps the full catch-up amount."""
+        """A 55-year-old stating $40,000 gets the full catch-up limit."""
         plan = make_plan(
             investments=investments(current_liquid_cash=500_000,
-                                    annual_401k_contribution=30_500),
+                                    annual_401k_contribution=40_000),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=True),
             retirement=_retirement(55),
             projection_years=3,
@@ -76,7 +76,7 @@ class TestAgeAware401kInProjection:
         # current_age 48 → ages 48, 49, 50, 51, 52 across projection years 1..5
         plan = make_plan(
             investments=investments(current_liquid_cash=500_000,
-                                    annual_401k_contribution=30_500),
+                                    annual_401k_contribution=40_000),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=True),
             retirement=_retirement(48),
             projection_years=5,
@@ -92,7 +92,7 @@ class TestAgeAware401kInProjection:
         """Backward compat: without a RetirementProfile the catch-up cap applies."""
         plan = make_plan(
             investments=investments(current_liquid_cash=500_000,
-                                    annual_401k_contribution=30_500),
+                                    annual_401k_contribution=40_000),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=True),
             projection_years=2,
         )
@@ -109,14 +109,14 @@ class TestAgeAware401kInProjection:
         )
         assert all(c == pytest.approx(15_000, abs=1) for c in _contribs(plan))
 
-    def test_partner_contribution_shares_the_primary_age_basis(self):
-        """Partner 401k is capped on the same age basis (no separate partner age)."""
+    def test_partner_without_a_birthday_uses_the_primary_age(self):
+        """Partner 401k is capped by the primary's age when theirs is unknown."""
         plan = make_plan(
             income=IncomeProfile(120_000, FilingStatus.MARRIED_FILING_JOINTLY,
                                  State.TEXAS, spouse_gross_annual_income=120_000),
             investments=investments(current_liquid_cash=500_000,
                                     annual_401k_contribution=0,
-                                    partner_annual_401k_contribution=30_500),
+                                    partner_annual_401k_contribution=40_000),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=True),
             retirement=_retirement(35),   # under 50 → partner capped to base too
             projection_years=2,

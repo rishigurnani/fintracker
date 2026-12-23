@@ -6,6 +6,14 @@
 # be committed to the repository.
 # ============================================================
 
+birthday: 1994-06-15               # required with a `retirement` section
+# partner_birthday: 1996-02-01     # omit → same age as you
+# Year numbers below count from this year (false = Floating), or from
+# reference_year so they hold still as time passes (true = Locked to reference).
+lock_to_reference: false
+# reference_year: 2026             # needed only when locked
+# balances_as_of: 2026-12-22       # last balance/income update; reminder after 3 months
+# costs_year: 2026                 # year your costs were entered; later years raise them to current prices
 projection_years: 30
 
 income:
@@ -36,6 +44,7 @@ lifestyle:
   num_children: 0
   num_pets: 1
   annual_pet_cost: 1800
+  # pets_until_age: 60              # your age when pet costs stop
   annual_medical_oop: 3000        # baseline for single adult, auto-scales for family
   medical_auto_scale: true        # scales on marriage + per-child
   medical_spouse_multiplier: 1.8  # family plan roughly 80% more than single
@@ -74,6 +83,7 @@ investments:
   # 401k: stated amount is used as-is. maximize_401k controls tax deduction
   # treatment only — it does NOT override this amount to the IRS maximum.
   annual_401k_contribution: 23000     # 2024 IRS employee limit
+  # min_401k_pct: 0.06              # warn when your 401k is below this share of your salary
   partner_annual_401k_contribution: 0 # partner has their own independent IRS limit
   annual_roth_ira_contribution: 0
   annual_hsa_contribution: 4150       # 2024 single limit; family limit = 8300
@@ -115,7 +125,7 @@ strategies:
 #
 # How the calculation works:
 #   1. The engine sums retirement + brokerage + HSA at your retirement year
-#      (projection year = retirement_age - current_age).
+#      (projection year = retirement_age - your age this year).
 #   2. desired_annual_income is inflated from today's dollars to nominal
 #      retirement-year dollars at your annual_inflation_rate.
 #   3. estimated_social_security_annual offsets the income requirement.
@@ -125,7 +135,6 @@ strategies:
 #   5. Projected balance vs required balance yields funded_pct and
 #      annual_surplus_or_gap (positive = surplus, negative = shortfall).
 retirement:
-  current_age: 32
   # First year of Social-Security-covered work. Drives the SS estimator's
   # "years worked" and work-credits (4/yr, capped at 40). Defaults to 22.
   work_start_age: 22
@@ -146,7 +155,6 @@ retirement:
   # Partner/spouse SS (uses the spouse income above; career span assumed to match
   # yours). Only a legal spouse — not an unmarried partner — draws off your record.
   # partner_social_security_claim_age: 67
-  # partner_current_age: 62               # omit → same as current_age
   # Medicare — modelled as a healthcare cost from medicare_start_age onward.
   # annual_medicare_premium is the base Part B + Part D premium per enrolled
   # person (today's dollars); an income-tiered IRMAA surcharge is added on top.
@@ -207,6 +215,9 @@ timeline_events:
     description: "Get married"
     marriage: true
     extra_one_time_expense: 30000   # wedding costs
+    # deadline:                     # optional, any event: latest date it can happen, and why
+    #   date: 2028-12-31
+    #   reason: "Joint tax brackets for all of 2028"
 
   - year: 4
     description: "First child"
@@ -257,6 +268,13 @@ timeline_events:
   #   new_child: true
   #   child_birth_year_override: -3   # negative = already born
 
+  # Change a contribution or cost from a year on (also: partner_annual_401k_, annual_hsa_,
+  # annual_529_, annual_roth_ira_contribution, monthly_other_recurring, annual_life_insurance_premium):
+  # - year: 3
+  #   description: "Raise 401k, travel more"
+  #   annual_401k_contribution: 14820   # actual dollars
+  #   annual_vacation: 12000            # costs_year prices, inflated yearly
+
   # Windfall or one-time expense:
   # - year: 7
   #   description: "Inheritance"
@@ -279,6 +297,7 @@ timeline_events:
 #   residual_value: 5000            # received when the old car is sold
 #   hand_down_age: 16               # child age that receives the old car instead
 #   num_cars: 1
+#   next_purchase_years: [5]        # year each car you own is next replaced; omit → financed today
 #   # Operating costs, charged per car for every year it exists:
 #   annual_insurance_per_car: 1500
 #   annual_maintenance_per_car: 1000

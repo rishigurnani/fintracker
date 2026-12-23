@@ -22,7 +22,7 @@ from fintracker.models import (
 from fintracker.tax_engine import TaxEngine, DeductionInputs
 from fintracker.projections import ProjectionEngine
 from fintracker.constants import (
-    ROTH_IRA_LIMIT, SS_WAGE_BASE, NIIT_THRESHOLD_SINGLE,
+    ROTH_IRA_LIMIT, SS_WAGE_BASE, salt_deduction_cap, NIIT_THRESHOLD_SINGLE,
 )
 
 from tests.builders import make_plan, investments, zero_lifestyle, renting_housing
@@ -50,14 +50,16 @@ class TestItemizedDeductions:
             deductions=DeductionInputs(mortgage_interest=30_000, property_tax=8_000))
         assert itemized.federal_income_tax < std.federal_income_tax
 
-    def test_salt_is_capped_at_10k(self):
-        """Property tax beyond the $10k SALT cap yields no extra deduction."""
+    @pytest.mark.parametrize("tax_year, cap", [(2026, 40_400), (2027, 40_804), (2029, 41_624.16), (2030, 10_000)])
+    def test_salt_is_capped_by_year(self, tax_year, cap):
+        """Property tax beyond that year's SALT cap yields no extra deduction."""
+        assert salt_deduction_cap(tax_year) == pytest.approx(cap)
         at_cap = self.engine.calculate(
-            self.income, self.inv, self.strat,
-            deductions=DeductionInputs(mortgage_interest=20_000, property_tax=10_000))
+            self.income, self.inv, self.strat, tax_year=tax_year,
+            deductions=DeductionInputs(mortgage_interest=20_000, property_tax=cap))
         over_cap = self.engine.calculate(
-            self.income, self.inv, self.strat,
-            deductions=DeductionInputs(mortgage_interest=20_000, property_tax=50_000))
+            self.income, self.inv, self.strat, tax_year=tax_year,
+            deductions=DeductionInputs(mortgage_interest=20_000, property_tax=90_000))
         assert at_cap.federal_income_tax == pytest.approx(over_cap.federal_income_tax)
 
     def test_small_deductions_keep_standard(self):
@@ -182,8 +184,8 @@ class TestRothContribution:
 
     def test_partial_phase_out_in_band(self):
         """Inside the phase-out band the contribution is a fraction of the limit."""
-        # Single band is 146k–161k; 153.5k is roughly the midpoint → ~half.
-        contrib = self._roth_contrib(gross=153_500, backdoor=False)
+        # Single band is 158k–173k; 165.5k is roughly the midpoint → ~half.
+        contrib = self._roth_contrib(gross=165_500, backdoor=False)
         assert 0.0 < contrib < ROTH_IRA_LIMIT
 
 

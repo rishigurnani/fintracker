@@ -16,6 +16,7 @@ These tests verify:
 import dataclasses
 
 import pytest
+from fintracker.constants import HSA_LIMIT_SINGLE, LIMIT_401K_CATCHUP
 from fintracker.models import (
     FilingStatus, State,
     IncomeProfile, HousingProfile, LifestyleProfile,
@@ -580,9 +581,9 @@ class TestMarriageEvent:
         assert s[0].annual_hsa_contributions == pytest.approx(4_150, abs=1)   # single, stated 4150
         assert s[1].annual_hsa_contributions == pytest.approx(4_150, abs=1)   # married, stated 4150 still honored
 
-    def test_hsa_family_cap_allows_8300_when_stated(self):
-        """If user sets annual_hsa_contribution=8300, they get 4150 (single cap) before
-        marriage and 8300 (family cap) after marriage."""
+    def test_hsa_family_cap_allows_more_when_stated(self):
+        """If user states more than the single cap, they get that cap before
+        marriage and the stated amount (under the family cap) after marriage."""
         plan = FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.GEORGIA),
             housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
@@ -597,7 +598,7 @@ class TestMarriageEvent:
             projection_years=3,
         )
         s = ProjectionEngine(plan).run_deterministic()
-        assert s[0].annual_hsa_contributions == pytest.approx(4_150, abs=1)   # capped at single limit
+        assert s[0].annual_hsa_contributions == pytest.approx(HSA_LIMIT_SINGLE, abs=1)   # capped at single limit
         assert s[1].annual_hsa_contributions == pytest.approx(8_300, abs=1)   # family cap unlocked
 
     def test_mfj_tax_lower_than_single(self):
@@ -693,8 +694,8 @@ class TestMaximizeContributions:
             projection_years=2,
         )
         s = ProjectionEngine(plan).run_deterministic()
-        assert s[0].annual_retirement_contributions <= 30_500 + 1
-        assert s[0].annual_hsa_contributions <= 8_300 + 1
+        assert s[0].annual_retirement_contributions == LIMIT_401K_CATCHUP
+        assert s[0].annual_hsa_contributions == HSA_LIMIT_SINGLE
 
     def test_maximize_false_means_zero_hsa_contribution(self):
         """maximize_hsa=False means HSA not used at all, even if amount is set."""

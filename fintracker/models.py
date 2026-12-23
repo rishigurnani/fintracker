@@ -7,6 +7,7 @@ Rates are expressed as decimals (0.05 = 5%).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from enum import Enum
 from typing import Optional
 
@@ -193,6 +194,7 @@ class LifestyleProfile:
     num_children: int = 0
     num_pets: int = 0
     annual_pet_cost: float = 0.0
+    pets_until_age: Optional[int] = None   # your age when pet costs stop (None = never)
 
     # Healthcare — baseline for a single adult; auto-scaled by family size when
     # medical_auto_scale=True.  Set False to pin the raw value.
@@ -275,35 +277,6 @@ class LifestyleProfile:
 # ---------------------------------------------------------------------------
 # Investments & savings
 # ---------------------------------------------------------------------------
-
-@dataclass
-class RothContributionPhase(RangePhase):
-    """
-    A projection-year range during which a specific Roth IRA contribution is made.
-
-    year_start and year_end are inclusive projection years (1-based).
-    annual_amount is the contribution in that phase (today's dollars, fixed nominal).
-    Years not covered by any phase default to $0.
-
-    Example — contribute only in years 6-9::
-
-        roth_contribution_schedule:
-          - year_start: 6
-            year_end:   9
-            annual_amount: 7000
-    """
-    year_start: int
-    year_end: int
-    annual_amount: float
-
-    # RangePhase interface — see value_over_phases()
-    @property
-    def start(self) -> int: return self.year_start
-    @property
-    def end(self) -> int: return self.year_end
-    @property
-    def value(self) -> float: return self.annual_amount
-
 
 @dataclass
 class MatchTier:
@@ -402,6 +375,7 @@ class InvestmentProfile:
 
     # Annual contributions (nominal dollars; honored exactly, capped at IRS limits)
     annual_401k_contribution: float = 0.0
+    min_401k_pct: float = 0.0        # warn when your 401k falls below this share of salary (0 = off)
     partner_annual_401k_contribution: float = 0.0   # independent IRS limit
     annual_roth_ira_contribution: float = 0.0
     annual_hsa_contribution: float = 0.0
@@ -477,8 +451,10 @@ class InvestmentProfile:
     # dollar-cost-averaged across the sub-periods instead of added as a year-end lump.
     compounding_period_months: float = 12.0
 
-    # Starting Roth IRA balance (if you already have one)
+    # Starting Roth IRA, HSA and 529 balances (if you already have them)
     current_roth_ira_balance: float = 0.0
+    current_hsa_balance: float = 0.0
+    current_529_balance: float = 0.0     # all children together
 
     # Cash balance pension (employer-funded, no employee contribution): each working
     # year the employer credits pension_pay_credit_pct of the primary's gross income,
@@ -487,19 +463,6 @@ class InvestmentProfile:
     current_pension_balance: float = 0.0
     pension_pay_credit_pct: float = 0.0
     pension_interest_rate: float = 0.052
-
-    # Optional phase schedule for Roth contributions.
-    # When set, overrides annual_roth_ira_contribution for each projection year.
-    # Years not covered by any phase contribute $0.
-    roth_contribution_schedule: Optional[list] = None  # list[RothContributionPhase]
-
-    def roth_contribution_for_year(self, year: int) -> float:
-        """Return the Roth IRA contribution amount for a given projection year.
-        Uses the phase schedule if set, otherwise the flat annual amount.
-        Returns 0.0 for years not covered by any phase."""
-        if self.roth_contribution_schedule:
-            return value_over_phases(self.roth_contribution_schedule, year)
-        return self.annual_roth_ira_contribution
 
     @property
     def investable_cash(self) -> float:
@@ -562,7 +525,7 @@ class RetirementProfile:
     income for `years_in_retirement` years at `expected_post_retirement_return`,
     after subtracting Social Security.
     """
-    current_age: int = 35
+    current_age: int = 35      # filled from FinancialPlan.birthday at config load
     work_start_age: int = 22   # first year of SS-covered work; sets years worked & credits
     retirement_age: int = 65
     desired_annual_income: float = 80_000     # today's dollars
@@ -575,7 +538,7 @@ class RetirementProfile:
     partner_social_security_annual: float = 0.0          # today's $ (auto-filled)
     social_security_claim_age: Optional[int] = None      # None → retirement_age
     partner_social_security_claim_age: Optional[int] = None
-    partner_current_age: Optional[int] = None            # None → current_age
+    partner_current_age: Optional[int] = None            # from partner_birthday; None → current_age
     social_security_haircut: float = 1.0                 # 1.0 = full scheduled benefit
 
     # Post-retirement withdrawal tax rates.
@@ -585,12 +548,10 @@ class RetirementProfile:
     retirement_withdrawal_tax_rate: float = 0.0   # readiness haircut on 401k/IRA (sim uses brackets)
     capital_gains_tax_rate: float = 0.0           # applied to brokerage balance
 
-    # Medicare — modelled as a recurring healthcare cost once the primary reaches
+    # Medicare — modelled as a recurring healthcare cost once each of you reaches
     # medicare_start_age. annual_medicare_premium is the base Part B + Part D
     # premium per enrolled person (today's dollars, inflated). On top of the base,
     # an income-tiered IRMAA surcharge is applied (see constants.irmaa_annual_surcharge).
-    # A married couple is assumed to enrol together (both pay), a simplification
-    # consistent with the engine modelling no separate partner age.
     medicare_start_age: int = 65
     annual_medicare_premium: float = 2_100.0   # ~Part B ($1,750) + Part D (~$350) base
 
@@ -664,8 +625,8 @@ class CollegeProfile:
 
     529 Glide Path
     --------------
-    The 529 grows at `early_529_return` for the first `glide_path_years` of the
-    projection, then shifts to `late_529_return`.  This is independent of the
+    The 529 grows at `early_529_return` until `glide_path_years` before the oldest
+    child starts college, then shifts to `late_529_return`.  This is independent of the
     general `annual_market_return` in InvestmentProfile.
     """
     annual_cost_per_child: float = 35_000    # today's dollars
@@ -674,7 +635,7 @@ class CollegeProfile:
     use_aotc_credit: bool = True
     early_529_return: float = 0.08           # equity-heavy early years
     late_529_return: float = 0.04            # bond-heavy near college
-    glide_path_years: int = 10               # switch point
+    glide_path_years: int = 10               # years before college to switch
 
 
 @dataclass
@@ -685,7 +646,7 @@ class BusinessProfile:
     Revenue & costs
     ---------------
     net_profit = annual_revenue * (1 - expense_ratio)
-    Revenue compounds at revenue_growth_rate each year starting from start_year.
+    Revenue rises with inflation until start_year, then at revenue_growth_rate.
     initial_investment is a one-time draw from brokerage in the start year.
 
     Tax treatment (applied on top of W-2 income)
@@ -694,7 +655,7 @@ class BusinessProfile:
     QBI deduction: 20% of net profit if use_qbi_deduction=True (phased out above
       $191,950 single / $383,900 MFJ at 2024 thresholds, inflated each year).
     Self-employed health insurance: fully deductible from AGI.
-    Solo 401k: up to $69,000/yr (IRS limit); tracked in retirement balance.
+    Solo 401k: up to the IRS limit; tracked in retirement balance.
     SEP-IRA: up to 25% of net SE income; alternative or supplement to solo 401k.
 
     Asset value
@@ -703,10 +664,10 @@ class BusinessProfile:
     If sale_year is set, equity is liquidated into brokerage that year.
     Set equity_multiple=0 to exclude business equity from net worth.
     """
-    annual_revenue: float = 0.0           # gross revenue in today's dollars
+    annual_revenue: float = 0.0           # first-year gross, today's dollars; once started, current gross
     expense_ratio: float = 0.60           # operating costs as fraction of revenue
     revenue_growth_rate: float = 0.05     # annual nominal revenue growth rate
-    initial_investment: float = 0.0       # one-time startup/acquisition cost (in start_year)
+    initial_investment: float = 0.0       # one-time cost in start_year (today's dollars)
     start_year: int = 1                   # projection year business starts earning
 
     use_qbi_deduction: bool = True        # 20% QBI pass-through deduction
@@ -752,9 +713,9 @@ class CarProfile:
     `residual_value`.  All dollar amounts are today's dollars; the engine inflates
     them.
 
-    `first_purchase_years`: list of projection years in which each car is first
-    bought.  e.g. [3, 5] for a two-car household buying in yr 3 and yr 5.
-    Before the first purchase year the car does not exist; no loan, no payment.
+    `next_purchase_years`: projection year in which each car you own is next
+    replaced, e.g. [3, 5]. Until then it costs only its upkeep, with no loan. A
+    year already past (<= 0) means it was bought then, so its loan continues.
     If None, falls back to the legacy stagger (yr 1, yr 0, ...).
 
     `kids_car`: optional sub-profile for a first car given to each child.
@@ -769,10 +730,7 @@ class CarProfile:
     hand_down_age: int = 16
     num_cars: int = 1
     kids_car: Optional[KidCarProfile] = None
-    # First purchase years for each car, in projection-year terms.
-    # e.g. [3, 5] means Car 1 bought in yr 3, Car 2 in yr 5.
-    # Length must equal num_cars.  None = use legacy stagger (yr 1, yr 0, ...).
-    first_purchase_years: Optional[list[int]] = None
+    next_purchase_years: Optional[list[int]] = None
 
     # Operating costs — the recurring cost of *owning* a car, on top of the loan
     # payment (which is the only cost the engine previously modelled). Applied
@@ -798,11 +756,28 @@ class CarProfile:
 # Timeline events
 # ---------------------------------------------------------------------------
 
+# Settings an event can change from its year on, in the setting's own units.
+EVENT_AMOUNTS = (
+    "annual_401k_contribution", "partner_annual_401k_contribution", "annual_hsa_contribution",
+    "annual_529_contribution", "annual_roth_ira_contribution", "annual_vacation",
+    "monthly_other_recurring", "annual_life_insurance_premium",
+)
+
+
+@dataclass
+class Deadline:
+    """The latest real date an event can happen, and why. Informational: the engine ignores it."""
+    date: date
+    reason: str = ""
+
+
 @dataclass
 class TimelineEvent:
-    """A discrete life event that changes financial inputs in a given projection year."""
+    """A life event that changes financial inputs in a given year. In a saved plan its home prices, pay and
+    one-time amounts are today's dollars; timeline.resolve_plan grows them to the event's year."""
     year: int
     description: str
+    deadline: Optional[Deadline] = None
 
     # Income
     income_change: Optional[float] = None          # new gross income for primary person
@@ -837,6 +812,7 @@ class TimelineEvent:
     # One-off cash flows
     extra_one_time_expense: float = 0.0
     extra_one_time_income: float = 0.0
+    amounts: dict[str, float] = field(default_factory=dict)   # EVENT_AMOUNTS this event changes
 
 
 # ---------------------------------------------------------------------------
@@ -934,6 +910,14 @@ class FinancialPlan:
     car:      Optional[CarProfile]      = None
     business: Optional[BusinessProfile]  = None
     notes:    str = ""  # freeform text (markdown) shown in the app's Notes tab
+    birthday: Optional[date] = None
+    partner_birthday: Optional[date] = None
+    # Locked: Year 1 of every year field is reference_year. Floating: it is this
+    # year. See timeline.resolve_plan.
+    reference_year: Optional[int] = None
+    lock_to_reference: bool = False
+    balances_as_of: Optional[date] = None
+    costs_year: Optional[int] = None      # year whose prices the today's-dollar costs are in
 
     def events_for_year(self, year: int) -> list[TimelineEvent]:
         return [e for e in self.timeline_events if e.year == year]

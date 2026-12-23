@@ -81,10 +81,10 @@ There are four types of dollar values — the sidebar labels each one clearly:
 
 | Label | Meaning | Examples |
 |---|---|---|
-| **inflated yearly** | Enter today's value; engine multiplies by CPI each year | Lifestyle costs, college costs, car prices, retirement income goal |
+| **inflated yearly** | Enter today's value; engine multiplies by CPI each year | Lifestyle costs, college costs, car prices, retirement income goal, one-time event amounts |
 | **fixed** | Same nominal amount every year regardless of inflation | All contributions: 401k, HSA, 529, Roth; employer match amounts |
-| **current** | Enter the actual amount as it stands today | Balances (liquid cash, retirement, brokerage), home price |
-| **own rate** | Grows at its own configured rate, not CPI | Income (salary growth), rent (rent increase rate), business revenue |
+| **current** | Enter the actual amount as it stands today | Balances (liquid cash, retirement, brokerage, HSA, 529), home price |
+| **own rate** | Grows at its own configured rate, not CPI | Income and event pay (salary growth), event home prices (home appreciation), rent (rent increase rate), business revenue once running |
 
 ### Minimal example
 
@@ -178,10 +178,10 @@ The flat `monthly_childcare` field is retained for backward compatibility.
 
 ```yaml
 business:
-  annual_revenue: 500000              # own rate — grows at revenue_growth_rate
+  annual_revenue: 500000              # first year, today's dollars; once running, enter current revenue
   expense_ratio: 0.65                 # costs as fraction of revenue
   revenue_growth_rate: 0.06
-  initial_investment: 150000          # current — one-time startup cost
+  initial_investment: 150000          # inflated yearly — one-time startup cost
   start_year: 2
   ownership_pct: 0.60                 # your share (e.g. 0.60 = 60%; partner owns 40%)
   use_qbi_deduction: true
@@ -203,7 +203,7 @@ car:
   residual_value: 6000                # inflated yearly
   hand_down_age: 16
   num_cars: 2
-  first_purchase_years: [3, 5]        # projection years of first purchase for each car
+  next_purchase_years: [3, 5]         # projection year each car you own is next replaced
   kids_car:
     car_price: 15000                  # inflated yearly
     down_payment_pct: 0.20
@@ -215,8 +215,8 @@ car:
 ### Retirement readiness
 
 ```yaml
+birthday: 1994-06-15                  # top level; sets your age
 retirement:
-  current_age: 32
   retirement_age: 65
   desired_annual_income: 80000        # inflated yearly — today's dollars
   years_in_retirement: 30
@@ -236,7 +236,7 @@ college:
   use_aotc_credit: true
   early_529_return: 0.08
   late_529_return: 0.04
-  glide_path_years: 10
+  glide_path_years: 10                # 529 switches to the late return this many years before the oldest child starts
 ```
 
 ### Cash buffer
@@ -265,7 +265,7 @@ timeline_events:
 
 ### 🧮 Tax Engine
 
-- **2024/2025 federal brackets** — MFJ, Single, Head of Household
+- **2027 federal brackets, moved to other years by inflation** — MFJ, Single, Head of Household
 - **FICA** — Social Security (capped at $168,600), Medicare, Additional Medicare Tax
 - **HSA** — reduces Federal + FICA + State (except CA)
 - **401k** — reduces Federal + State (not FICA — correct)
@@ -342,7 +342,7 @@ fintracker/
 
 | State | Tax Type | HSA | 529 |
 |---|---|---|---|
-| Georgia (GA) | Flat 5.39% | ✅ | ✅ $8k/beneficiary |
+| Georgia (GA) | Flat 4.99% (2026), assumed to fall 0.0625 points a year to 3.99% | ✅ | ✅ $8k/beneficiary |
 | California (CA) | Progressive | ❌ | ❌ |
 | New York (NY) | Progressive | ✅ | ✅ $5k/beneficiary |
 | Texas (TX) | None | N/A | N/A |
@@ -376,12 +376,13 @@ All fields are optional unless noted. Multiple events can fire in the same year.
 |---|---|---|
 | `year` | int | **Required.** Fires at the start of this projection year |
 | `description` | str | **Required.** Label shown in the UI |
+| `deadline` | `{date, reason}` | Latest date the event can happen, and why. Stored only; doesn't affect the projection |
 | `marriage` | bool | Switches to MFJ filing, upgrades HSA to family limit, scales medical costs |
 | `new_child` | bool | Increments child count; activates childcare and 529 contributions |
 | `child_birth_year_override` | int | Birth year offset for college cost timing (negative = already born) |
 | `new_pet` | bool | Increments pet count |
-| `income_change` | float | New gross income for primary person |
-| `partner_income_change` | float | New gross income for partner |
+| `income_change` | float | New gross income for primary person, in today's dollars (grows at salary growth) |
+| `partner_income_change` | float | New gross income for partner, in today's dollars (grows at partner salary growth) |
 | `stop_working` | bool | Primary income → 0; salary growth paused |
 | `resume_working` | bool | Primary resumes; pair with `income_change` for new salary |
 | `partner_stop_working` | bool | Partner income → 0 |
@@ -392,8 +393,8 @@ All fields are optional unless noted. Multiple events can fire in the same year.
 | `sell_current_home` | bool | Captures equity (minus seller closing costs) into brokerage |
 | `buyer_closing_cost_rate` | float | Default 0.02 (2% of purchase price) |
 | `seller_closing_cost_rate` | float | Default 0.06 (6% of sale price) |
-| `extra_one_time_expense` | float | One-time cash outflow (drains brokerage) |
-| `extra_one_time_income` | float | One-time cash inflow (adds to brokerage) |
+| `extra_one_time_expense` | float | One-time cash outflow, in today's dollars (drains brokerage) |
+| `extra_one_time_income` | float | One-time cash inflow, in today's dollars (adds to brokerage) |
 
 ---
 

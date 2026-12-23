@@ -21,9 +21,10 @@ def test_aime_partial_career_averages_in_zeros():
 
 
 def test_pia_uses_bend_point_percentages():
-    # AIME 14,050 → 90% of first 1,174 + 32% up to 7,078 + 15% above (monthly PIA),
+    # 90% / 32% / 15% around 2026's bend points, scaled to the wage base's year,
     # ×12 at full retirement age. Confirms the progressive_tax reuse is wired right.
-    expected_monthly = 0.90 * 1_174 + 0.32 * (7_078 - 1_174) + 0.15 * (14_050 - 7_078)
+    scale = SS_WAGE_BASE / 184_500
+    expected_monthly = scale * (0.90 * 1_286 + 0.32 * (7_749 - 1_286) + 0.15 * (184_500 / 12 - 7_749))
     got = estimate_annual_benefit(SS_WAGE_BASE, years_worked=35, claim_age=FULL_RETIREMENT_AGE)
     assert got == pytest.approx(expected_monthly * 12)
 
@@ -50,6 +51,6 @@ def test_haircut_scales_the_benefit():
 
 def test_high_earner_at_fra_is_near_the_real_max():
     # A full 35-year max-wage career, claimed at FRA, lands near the real-world
-    # maximum benefit (~$4k/mo for this wage-base year) — a sanity anchor.
+    # maximum benefit (~$4.3k/mo for this wage-base year) — a sanity anchor.
     got = estimate_annual_benefit(SS_WAGE_BASE, years_worked=35, claim_age=67)
-    assert 45_000 < got < 50_000
+    assert 50_000 < got < 56_000

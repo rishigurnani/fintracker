@@ -122,10 +122,8 @@ class FailsafeController:
         # realized Monte Carlo draw — the forecaster can't foresee an early death.
         self_ltc = (lif.annual_self_ltc_cost * hc_f
                     if self._engine._self_ltc_active(year, self._engine._death_year()) else 0.0)
-        medicare = 0.0
-        if rp and age is not None and age >= rp.medicare_start_age:
-            enrolled = 2 if is_married else 1
-            medicare = rp.annual_medicare_premium * hc_f * enrolled
+        enrolled = self._engine._medicare_enrolled(is_married, year)
+        medicare = rp.annual_medicare_premium * hc_f * enrolled if enrolled else 0.0
         return medical + health + self_ltc + medicare
 
     def pv_future_medical(self, state: "EngineState", year: int) -> float:

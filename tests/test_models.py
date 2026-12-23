@@ -10,7 +10,7 @@ from fintracker.models import (
     FilingStatus, State,
     IncomeProfile, HousingProfile,
     ChildcarePhase, ChildcareProfile, LifestyleProfile,
-    RothContributionPhase, MatchTier, EmployerMatch, InvestmentProfile,
+    MatchTier, EmployerMatch, InvestmentProfile,
     StrategyToggles, RetirementProfile, CollegeProfile,
     TimelineEvent, FinancialPlan,
 )
@@ -157,25 +157,6 @@ class TestEmployerMatch:
 
 
 class TestInvestmentProfile:
-    def test_roth_flat_amount_when_no_schedule(self):
-        inv = InvestmentProfile(annual_roth_ira_contribution=7_000)
-        assert inv.roth_contribution_for_year(1) == 7_000
-        assert inv.roth_contribution_for_year(30) == 7_000
-
-    def test_roth_schedule_in_range(self):
-        inv = InvestmentProfile(
-            annual_roth_ira_contribution=7_000,  # ignored when a schedule is set
-            roth_contribution_schedule=[RothContributionPhase(year_start=6, year_end=9, annual_amount=5_000)],
-        )
-        assert inv.roth_contribution_for_year(7) == 5_000
-
-    def test_roth_schedule_out_of_range_is_zero(self):
-        inv = InvestmentProfile(
-            roth_contribution_schedule=[RothContributionPhase(year_start=6, year_end=9, annual_amount=5_000)],
-        )
-        assert inv.roth_contribution_for_year(3) == 0.0
-        assert inv.roth_contribution_for_year(10) == 0.0
-
     def test_investable_cash_subtracts_one_time_expenses(self):
         inv = InvestmentProfile(current_liquid_cash=100_000, one_time_upcoming_expenses=30_000)
         assert inv.investable_cash == 70_000

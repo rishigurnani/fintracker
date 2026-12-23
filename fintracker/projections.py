@@ -24,7 +24,7 @@ Internally, each year is processed as:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 import numpy as np
@@ -34,13 +34,13 @@ from fintracker.constants import (
     ROTH_PHASEOUT_SINGLE, ROTH_PHASEOUT_MFJ, SS_WAGE_BASE,
     HOME_SALE_EXCLUSION_SINGLE, HOME_SALE_EXCLUSION_MFJ,
     EXCESS_BUSINESS_LOSS_LIMIT_SINGLE, EXCESS_BUSINESS_LOSS_LIMIT_MFJ,
-    RMD_START_AGE, RMD_DIVISORS, irmaa_annual_surcharge, limit_401k,
+    RMD_START_AGE, RMD_DIVISORS, TAX_YEAR, irmaa_annual_surcharge, limit_401k, tax_index,
 )
 from fintracker.finance_math import linear_phaseout, monthly_amortized_payment
 from fintracker.models import (
-    BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile, RothContributionPhase, EmployerMatch, KidCarProfile, MatchTier, CollegeProfile, FilingStatus, FinancialPlan,
-    HousingProfile, IncomeProfile, InvestmentProfile,
-    RetirementProfile, StrategyToggles, by_filing_status,
+    BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile, EmployerMatch, KidCarProfile, MatchTier, CollegeProfile, FilingStatus, FinancialPlan,
+    HousingProfile, IncomeProfile, InvestmentProfile, LifestyleProfile,
+    RetirementProfile, StrategyToggles, TimelineEvent, by_filing_status,
 )
 from fintracker.tax_engine import TaxEngine, TaxResult, DeductionInputs, ordinary_bracket_top
 from fintracker.mortgage import MortgageCalculator
@@ -241,6 +241,10 @@ class EngineState:
     `gross_income` is always derived as income_primary + income_partner and
     is kept in sync by every mutation that touches either component.
     """
+    # The plan's settings, as changed so far by timeline events (EVENT_AMOUNTS)
+    investments: InvestmentProfile
+    lifestyle: LifestyleProfile
+
     # Income
     income_primary: float
     income_partner: float
@@ -262,6 +266,7 @@ class EngineState:
     mortgage_year_offset: int
     mortgage_interest_rate: float
     home_price_ref: float
+    home_price_today: float         # purchase price in Year-1 prices: base for property tax and upkeep
     home_value: float
     mortgage_balance: float
 
@@ -533,10 +538,10 @@ class RetirementReadiness:
 # ---------------------------------------------------------------------------
 
 def _legacy_car_down(car) -> float:
-    """Sum of down payments for legacy-mode cars (no first_purchase_years)."""
+    """Sum of down payments for legacy-mode cars (no next_purchase_years)."""
     if not car:
         return 0.0
-    if car.first_purchase_years:
+    if car.next_purchase_years:
         # All cars have explicit purchase years — no upfront deduction
         return 0.0
     return car.down_payment * car.num_cars
@@ -608,6 +613,8 @@ class ProjectionEngine:
     def __init__(self, plan: FinancialPlan) -> None:
         self._plan = plan
         self._tax = TaxEngine()
+        self.first_year = plan.reference_year or TAX_YEAR    # Year 1's calendar year
+        self.tax_index = tax_index(self.first_year, plan.investments.annual_inflation_rate)
         # The failsafe subsystem (trigger evaluation + action application) is a
         # focused collaborator holding a back-reference to this engine. Built once
         # per engine so its path-independent medical-forecast memo is shared across
@@ -665,7 +672,7 @@ class ProjectionEngine:
             mkt = all_mkt[sim_idx]
             inf = all_inf[sim_idx]
             sg  = all_sg[sim_idx]
-            state = self._initial_state()
+            state = self._initial_state(amort_cache)
             if all_death is not None:
                 state.realized_death_year = int(all_death[sim_idx])
             death = state.realized_death_year
@@ -814,7 +821,7 @@ class ProjectionEngine:
     # State initialisation                                                 #
     # ------------------------------------------------------------------ #
 
-    def _initial_state(self) -> EngineState:
+    def _initial_state(self, amort_cache: Optional[dict] = None) -> EngineState:
         p   = self._plan
         inv = p.investments
         is_married = p.income.filing_status == FilingStatus.MARRIED_FILING_JOINTLY
@@ -830,13 +837,14 @@ class ProjectionEngine:
             - inv.one_time_upcoming_expenses
             - (p.housing.down_payment if not p.housing.is_renting else 0.0)
             # Only deduct down payments for legacy cars (pre-purchased at projection start).
-            # Cars with first_purchase_years will have their down payment deducted
-            # in the year they are first bought via _cars().
+            # Cars with next_purchase_years pay theirs when bought, via _cars().
             - (_legacy_car_down(p.car))
             + inv.current_brokerage_balance
         )
 
-        return EngineState(
+        state = EngineState(
+            investments=inv,
+            lifestyle=p.lifestyle,
             income_primary=p.income.gross_annual_income,
             income_partner=p.income.spouse_gross_annual_income,
             filing_status=p.income.filing_status,
@@ -853,6 +861,7 @@ class ProjectionEngine:
             mortgage_year_offset=0,
             mortgage_interest_rate=p.housing.interest_rate,
             home_price_ref=p.housing.home_price,
+            home_price_today=p.housing.home_price,
             home_value=p.housing.home_price if not p.housing.is_renting else 0.0,
             mortgage_balance=p.housing.loan_amount if not p.housing.is_renting else 0.0,
             retirement_balance=inv.current_retirement_balance,
@@ -860,8 +869,8 @@ class ProjectionEngine:
             # Starting brokerage is treated as all cost basis (no embedded gains);
             # gains accrue from projected market appreciation going forward.
             brokerage_gains=0.0,
-            hsa_balance=0.0,
-            college_529_balance=0.0,
+            hsa_balance=inv.current_hsa_balance,
+            college_529_balance=inv.current_529_balance,
             uninvested_cash=0.0,
             cash_buffer=0.0,
             parent_care_active=p.lifestyle.annual_parent_care_cost > 0,
@@ -882,48 +891,38 @@ class ProjectionEngine:
             # Default to the planning death; Monte Carlo overrides per simulation.
             realized_death_year=self._death_year(),
         )
+        # What past events left behind: the home, children, changed amounts.
+        for ev in sorted(p.timeline_events, key=lambda e: e.year):
+            if ev.year < 1:
+                self._apply_event(state, ev, amort_cache)
+        return state
 
     @staticmethod
     def _amort_lookup(mc: MortgageCalculator) -> dict[int, float]:
         return {row.year: row.balance for row in mc.full_schedule() if row.month % 12 == 0}
 
-    @staticmethod
-    def _init_cars(car: Optional[CarProfile]) -> list[dict]:
-        """
-        Initialise one state-dict per car.
+    def _init_cars(self, car: Optional[CarProfile]) -> list[dict]:
+        """One state-dict per car: its current loan and the year it is next bought.
 
-        If first_purchase_years is configured, each car starts with no loan and
-        no payments until its specified purchase year, at which point _cars()
-        will buy it and start the loan.  Before that year the entry is inert.
-
-        Legacy fallback: if first_purchase_years is None, uses the old stagger
-        (car 0 bought at yr 1, car 1 at yr 0) so existing configs are unchanged.
+        A car with a planned year (next_purchase_years) is owned loan-free until then;
+        if that year is already past, the loan from its latest purchase continues.
+        Cars without one are financed at projection start, staggered a year apart.
         """
-        if car is None:
-            return []
         cars = []
-        for i in range(car.num_cars):
-            if car.first_purchase_years and i < len(car.first_purchase_years):
-                # Explicit first purchase year — car hasn't been bought yet
-                cars.append({
-                    "loan_balance":    0.0,
-                    "loan_year":       0,
-                    "purchase_year":   None,          # None = not yet purchased
-                    "first_buy_year":  car.first_purchase_years[i],
-                    "monthly_payment": 0.0,
-                })
-            else:
-                # Legacy: treat as already purchased and financed at projection start
-                principal  = max(0.0, car.car_price - car.down_payment)
-                monthly_pi = ProjectionEngine._car_monthly_pi(
-                    principal, car.loan_rate, car.loan_term_years)
-                cars.append({
-                    "loan_balance":    principal,
-                    "loan_year":       1,
-                    "purchase_year":   1 - i,
-                    "first_buy_year":  None,
-                    "monthly_payment": monthly_pi,
-                })
+        for i in range(car.num_cars if car else 0):
+            cycle = car.replace_every_years
+            planned = car.next_purchase_years[i] if i < len(car.next_purchase_years or []) else None
+            c = {"loan_balance": 0.0, "loan_year": 1, "monthly_payment": 0.0, "next_buy_year": planned}
+            if planned is None or planned < 1:
+                last = 1 - i if planned is None else planned + -planned // cycle * cycle
+                years_paid = 0 if planned is None else 1 - last
+                deflator = (1 + self._plan.investments.annual_inflation_rate) ** years_paid
+                principal = max(0.0, car.car_price - car.down_payment) / deflator
+                c.update(loan_balance=principal, next_buy_year=last + cycle,
+                         monthly_payment=self._car_monthly_pi(principal, car.loan_rate, car.loan_term_years))
+                for _ in range(years_paid):
+                    _pay_loan_year(c, car.loan_rate, car.loan_term_years)
+            cars.append(c)
         return cars
 
     # ------------------------------------------------------------------ #
@@ -936,58 +935,65 @@ class ProjectionEngine:
         state.purchase_taxable_wd = 0.0  # reset the year's purchase-driven 401k draw
         state.purchase_roth_wd = 0.0     # reset the year's purchase-driven Roth draw
         for ev in p.events_for_year(year):
-
-            if ev.marriage:
-                state.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
-                state.is_married    = True
-
-            if ev.new_child:
-                birth = ev.child_birth_year_override if ev.child_birth_year_override is not None else year
-                state.child_birth_years.append(birth)
-                state.wedding_fund.append(0.0)
-                state.num_children += 1
-
-            if ev.new_pet:
-                state.num_pets += 1
-
-            # Work continuity
-            if ev.stop_working:
-                state.is_working    = False
-                state.income_primary = 0.0
-            if ev.resume_working:
-                state.is_working    = True
-            if ev.partner_stop_working:
-                state.is_partner_working = False
-                state.income_partner     = 0.0
-            if ev.partner_resume_working:
-                state.is_partner_working = True
-
-            # Income changes (must come after stop/resume so resume + income_change works)
-            if ev.income_change is not None:
-                state.income_primary = ev.income_change
-                if ev.resume_working:
-                    state.is_working = True
-            if ev.partner_income_change is not None:
-                state.income_partner = ev.partner_income_change
-                if ev.partner_resume_working:
-                    state.is_partner_working = True
-
-            # Parent care
-            if ev.start_parent_care:
-                state.parent_care_active = True
-            if ev.stop_parent_care:
-                state.parent_care_active = False
-
-            # One-off cash
-            state.brokerage_balance += ev.extra_one_time_income
-            self._fund_purchase(state, ev.extra_one_time_expense, year)
-
-            # Home purchase
-            if ev.buy_home:
-                self._apply_home_purchase(state, ev, _amort_cache)
-
+            self._apply_event(state, ev, _amort_cache)
         self._apply_auto_retirement(state, year)
         self._retirement_distributions(state, year)   # after retiring: income is final
+
+    def _apply_event(self, state: EngineState, ev: TimelineEvent, _amort_cache: Optional[dict] = None) -> None:
+        """Apply one event. Past ones (year < 1) are replayed at the start for what they left behind."""
+        if ev.marriage:
+            state.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
+            state.is_married    = True
+
+        if ev.new_child:
+            birth = ev.child_birth_year_override if ev.child_birth_year_override is not None else ev.year
+            state.child_birth_years.append(birth)
+            # A child already born has a fund that has been growing since birth.
+            state.wedding_fund.append(sum(
+                state.lifestyle.annual_wedding_fund_per_child * (1 + state.investments.annual_market_return) ** k
+                for k in range(1 - ev.year)))
+            state.num_children += 1
+
+        if ev.new_pet:
+            state.num_pets += 1
+
+        # Work continuity
+        if ev.stop_working:
+            state.is_working    = False
+            state.income_primary = 0.0
+        if ev.resume_working:
+            state.is_working    = True
+        if ev.partner_stop_working:
+            state.is_partner_working = False
+            state.income_partner     = 0.0
+        if ev.partner_resume_working:
+            state.is_partner_working = True
+
+        # Income changes (must come after stop/resume so resume + income_change works)
+        if ev.income_change is not None:
+            state.income_primary = ev.income_change
+        if ev.partner_income_change is not None:
+            state.income_partner = ev.partner_income_change
+
+        # Parent care
+        if ev.start_parent_care:
+            state.parent_care_active = True
+        if ev.stop_parent_care:
+            state.parent_care_active = False
+
+        # Contributions and spending
+        for section in ("investments", "lifestyle"):
+            profile = getattr(state, section)
+            setattr(state, section, replace(
+                profile, **{k: v for k, v in ev.amounts.items() if hasattr(profile, k)}))
+
+        # One-off cash
+        state.brokerage_balance += ev.extra_one_time_income
+        self._fund_purchase(state, ev.extra_one_time_expense, ev.year)
+
+        # Home purchase
+        if ev.buy_home:
+            self._apply_home_purchase(state, ev, _amort_cache)
 
     def _apply_auto_retirement(self, state: EngineState, year: int) -> None:
         """Stop earned income when the primary reaches retirement_age.
@@ -997,8 +1003,7 @@ class ProjectionEngine:
         the projection from the retirement-readiness view. This fires once, in
         the year the primary first reaches retirement_age (the crossing year, or
         year 1 if already at/past it), mirroring a stop_working event for both
-        the primary and — since no separate partner age is modelled — the
-        partner. A later resume_working event still overrides it. No-op unless a
+        the primary and the partner, who is assumed to retire when the primary does. A later resume_working event still overrides it. No-op unless a
         RetirementProfile is configured with auto_retire=True.
         """
         rp = self._plan.retirement
@@ -1051,7 +1056,8 @@ class ProjectionEngine:
         new_down   = ev.new_home_down_payment or new_price * 0.20
         new_rate   = ev.new_home_interest_rate or state.mortgage_interest_rate
 
-        if ev.sell_current_home and not state.is_renting:
+        past = ev.year < 1     # already paid for: only what it left behind applies
+        if ev.sell_current_home and not state.is_renting and not past:
             equity   = max(0.0, state.home_value - state.mortgage_balance)
             proceeds = equity - state.home_value * ev.seller_closing_cost_rate
             state.brokerage_balance += max(0.0, proceeds)
@@ -1067,7 +1073,8 @@ class ProjectionEngine:
                                else HOME_SALE_EXCLUSION_SINGLE)
             state.realized_gains_ytd += max(0.0, gain - exclusion)
 
-        self._fund_purchase(state, new_down + new_price * ev.buyer_closing_cost_rate, ev.year)
+        if not past:
+            self._fund_purchase(state, new_down + new_price * ev.buyer_closing_cost_rate, ev.year)
 
         new_hp = HousingProfile(
             home_price=new_price, down_payment=new_down, interest_rate=new_rate,
@@ -1086,8 +1093,12 @@ class ProjectionEngine:
         state.mortgage_year_offset = ev.year - 1
         state.mortgage_interest_rate = new_rate
         state.home_price_ref       = new_price
-        state.home_value           = new_price
-        state.mortgage_balance     = new_hp.loan_amount
+        years_owned = max(0, 1 - ev.year)
+        bought_at = state.cumulative_inflation / (1 + p.investments.annual_inflation_rate) ** years_owned
+        state.home_price_today     = new_price / bought_at
+        state.home_value           = new_price * (1 + p.investments.annual_home_appreciation_rate) ** years_owned
+        state.mortgage_balance     = (state.amort_lookup.get(years_owned, 0.0) if past
+                                      else new_hp.loan_amount)
         state.is_renting           = False
 
     # ------------------------------------------------------------------ #
@@ -1103,7 +1114,7 @@ class ProjectionEngine:
         salary_growth_override: Optional[float] = None,
     ) -> YearlySnapshot:
         p   = self._plan
-        inv = p.investments
+        inv = state.investments
         mkt = self._investment_return(year, market_return_override)
         inf = inflation_override if inflation_override is not None else inv.annual_inflation_rate
         # cumulative_inflation is the rolling product of (1+rate) for all prior years.
@@ -1126,15 +1137,16 @@ class ProjectionEngine:
             business_taxable_income=extra_ordinary)
 
         # Roth IRA contribution (post-tax — no deduction, reduces net income).
-        # Limit: $7,000/person × (2 if married), fixed nominal dollars. A *direct*
+        # Limit: per person × (2 if married), indexed. A *direct*
         # contribution is available whenever an amount is configured — independent of
         # the backdoor toggle — but it phases out over the MAGI income limit (the
         # inflation-indexed Roth phase-out band). use_backdoor_roth is the high-earner
         # route: it bypasses the income limit and contributes the full amount. (The
         # earlier code contributed $0 unless the backdoor toggle was on, silently
         # dropping an ordinary under-the-limit Roth contribution.)
-        roth_limit   = ROTH_IRA_LIMIT * (2 if state.is_married else 1)
-        roth_desired = min(inv.roth_contribution_for_year(year), roth_limit)
+        tax_f        = self._tax_f(state)
+        roth_limit   = ROTH_IRA_LIMIT * tax_f * (2 if state.is_married else 1)
+        roth_desired = min(inv.annual_roth_ira_contribution, roth_limit)
         if roth_desired <= 0:
             roth_contrib = 0.0
         elif self._plan.strategies.use_backdoor_roth:
@@ -1142,7 +1154,7 @@ class ProjectionEngine:
         else:
             lo, hi = by_filing_status(state.filing_status, ROTH_PHASEOUT_SINGLE, ROTH_PHASEOUT_MFJ)
             magi = self._magi_for_irmaa(state, biz_net)
-            roth_contrib = roth_desired * linear_phaseout(magi, lo * inf_f, hi * inf_f)
+            roth_contrib = roth_desired * linear_phaseout(magi, lo * tax_f, hi * tax_f)
 
         # SE tax and the solo-401k are already netted inside biz_net, and the income
         # tax on business profit is folded into `tax` (see _tax_and_credits), so they
@@ -1190,8 +1202,8 @@ class ProjectionEngine:
         preferential_income = max(0.0, state.realized_gains_ytd) + annual_dividend
         preferential_tax = self._tax.capital_gains_tax(
             preferential_income, tmp_inc, tmp_inv, p.strategies,
-            num_children=state.num_children, inflation_factor=inf_f, deductions=deductions,
-            gross_income_override=state.gross_income + extra_ordinary)
+            num_children=state.num_children, inflation_factor=tax_f, deductions=deductions,
+            gross_income_override=state.gross_income + extra_ordinary, tax_year=self.first_year + year - 1)
 
         # Net Investment Income Tax (3.8%): realized gains + dividends are net
         # investment income, taxed where MAGI clears the statutory threshold. Uses
@@ -1257,7 +1269,7 @@ class ProjectionEngine:
         # of the HSA's Medicare payment), recomputes MAGI → Medicare, and stops once
         # Medicare stabilises (Medicare is tiny next to the IRMAA bracket widths).
         medicare_cost, hsa_for_medicare = self._solve_medicare(
-            state, year, inf_f, hc_f, mkt, biz_net, base_breathing_room,
+            state, year, hc_f, mkt, biz_net, base_breathing_room,
             k401 + biz_solo_401k + employer_match, partner_k401, brokerage_inflow,
             hsa_remaining,
         )
@@ -1355,14 +1367,25 @@ class ProjectionEngine:
     # Computation helpers                                                  #
     # ------------------------------------------------------------------ #
 
-    def _age_in_year(self, year: int) -> Optional[int]:
-        """Primary's age in a projection year, or None without a RetirementProfile.
+    def _tax_f(self, state: EngineState) -> float:
+        """Factor that moves TAX_YEAR's thresholds and limits to the current year's prices."""
+        return state.cumulative_inflation * self.tax_index
 
-        Single source of age for every age-aware rule (401k catch-up, salary
-        plateau) so the derivation lives in one place.
+    def _age_in_year(self, year: int, partner: bool = False) -> Optional[int]:
+        """Your (or your partner's) age in a projection year; None without a RetirementProfile.
+
+        Single source of age for every age-aware rule. A partner with no birthday
+        set is taken to be your age.
         """
         rp = self._plan.retirement
-        return rp.current_age + (year - 1) if rp else None
+        if not rp:
+            return None
+        return ((partner and rp.partner_current_age) or rp.current_age) + (year - 1)
+
+    def _medicare_enrolled(self, is_married: bool, year: int) -> int:
+        """How many of you are on Medicare, each by your own age."""
+        ages = [self._age_in_year(year, partner) for partner in (False, True)[:1 + is_married]]
+        return sum(age is not None and age >= self._plan.retirement.medicare_start_age for age in ages)
 
     def _ss_split_for_year(self, year: int, inflation_factor: float, tax_rate: float) -> tuple[float, float]:
         """``(primary, partner)`` nominal after-tax Social Security for ``year``.
@@ -1379,7 +1402,7 @@ class ProjectionEngine:
             rp.estimated_social_security_annual, self._age_in_year(year),
             rp.social_security_claim_age or rp.retirement_age, inflation_factor, tax_rate)
         partner = _social_security_income(
-            rp.partner_social_security_annual, (rp.partner_current_age or rp.current_age) + (year - 1),
+            rp.partner_social_security_annual, self._age_in_year(year, partner=True),
             rp.partner_social_security_claim_age or rp.retirement_age, inflation_factor, tax_rate)
         return primary, partner
 
@@ -1411,7 +1434,7 @@ class ProjectionEngine:
             return 0.0
         if s.roth_ladder_mode == "pension":
             return state.pension_rolled / _PENSION_LADDER_YEARS if age < rp.retirement_age + _PENSION_LADDER_YEARS else 0.0
-        top = ordinary_bracket_top(s.roth_ladder_top_rate, state.filing_status, state.cumulative_inflation)
+        top = ordinary_bracket_top(s.roth_ladder_top_rate, state.filing_status, self._tax_f(state))
         return max(0.0, top - state.gross_income - other_ordinary)
 
     def _wd_rate(self, state: EngineState) -> float:
@@ -1578,22 +1601,20 @@ class ProjectionEngine:
         self, state: EngineState, year: int
     ) -> tuple[float, float, float, float]:
         """Returns (hsa, k401, partner_k401, r529)."""
-        inv   = self._plan.investments
+        inv   = state.investments
         strat = self._plan.strategies
 
         is_family = state.is_married or state.num_children > 0
-        hsa_limit = HSA_LIMIT_FAMILY if is_family else HSA_LIMIT_SINGLE
+        tax_f     = self._tax_f(state)
+        hsa_limit = (HSA_LIMIT_FAMILY if is_family else HSA_LIMIT_SINGLE) * tax_f
         hsa       = min(inv.annual_hsa_contribution, hsa_limit) if strat.maximize_hsa else 0.0
 
-        # Age-aware 401k ceiling: catch-up (age 50+) vs base, driven by the
-        # primary's age this projection year.  Without a RetirementProfile the
-        # age is unknown and limit_401k falls back to the catch-up ceiling.
-        # The partner shares the primary's age basis (no separate partner age is
-        # modelled); this only matters when a partner contributes above the base.
-        k401_cap = limit_401k(self._age_in_year(year))
-        k401         = min(inv.annual_401k_contribution, k401_cap)
+        # Age-aware 401k ceiling: catch-up (age 50+) vs base, by each person's own
+        # age this projection year.  Without a RetirementProfile the age is
+        # unknown and limit_401k falls back to the catch-up ceiling.
+        k401         = min(inv.annual_401k_contribution, limit_401k(self._age_in_year(year), tax_f))
         partner_k401 = (
-            min(inv.partner_annual_401k_contribution, k401_cap)
+            min(inv.partner_annual_401k_contribution, limit_401k(self._age_in_year(year, partner=True), tax_f))
             if state.income_partner > 0 else 0.0
         )
 
@@ -1674,7 +1695,7 @@ class ProjectionEngine:
         """
         if state.is_renting:
             return DeductionInputs()
-        property_tax = state.home_price_ref * self._plan.housing.annual_property_tax_rate * inf_f
+        property_tax = state.home_price_today * self._plan.housing.annual_property_tax_rate * inf_f
         return DeductionInputs(
             mortgage_interest=self._mortgage_interest_for_year(state, year),
             property_tax=property_tax,
@@ -1701,12 +1722,12 @@ class ProjectionEngine:
         """
         p = self._plan
         tmp_inc, tmp_inv = self._tax_profiles(state, hsa, k401, r529)
-        # inf_f inflation-indexes the tax brackets/deductions to this projection
+        # Inflation-index the tax brackets/deductions to this projection
         # year, mirroring the IRS's annual indexing (prevents nominal bracket creep).
         breakdown = self._tax.calculate(tmp_inc, tmp_inv, p.strategies,
                                         num_children=state.num_children,
-                                        inflation_factor=inf_f,
-                                        deductions=deductions)
+                                        inflation_factor=self._tax_f(state),
+                                        deductions=deductions, tax_year=self.first_year + year - 1)
         if business_taxable_income:
             # Re-run the income tax with business profit layered onto W-2 wages and
             # adopt ITS federal + state figures (the marginal income tax on the
@@ -1716,7 +1737,7 @@ class ProjectionEngine:
             # offsets W-2 income (already capped at the §461(l) limit in _business).
             with_biz = self._tax.calculate(
                 tmp_inc, tmp_inv, p.strategies, num_children=state.num_children,
-                inflation_factor=inf_f, deductions=deductions,
+                inflation_factor=self._tax_f(state), deductions=deductions, tax_year=self.first_year + year - 1,
                 gross_income_override=state.gross_income + business_taxable_income)
             breakdown.federal_income_tax = with_biz.federal_income_tax
             breakdown.state_income_tax = with_biz.state_income_tax
@@ -1738,7 +1759,7 @@ class ProjectionEngine:
         if mc:
             ref           = state.home_price_ref
             monthly_other = (
-                ref * (p.housing.annual_property_tax_rate + p.housing.annual_maintenance_rate)
+                state.home_price_today * (p.housing.annual_property_tax_rate + p.housing.annual_maintenance_rate)
                 + p.housing.annual_insurance
             ) / 12 * inf_f
 
@@ -1761,9 +1782,8 @@ class ProjectionEngine:
             return cost, equity, state.home_value, eoy_balance
 
         # Owned outright
-        ref  = state.home_price_ref
         cost = (
-            ref * (p.housing.annual_property_tax_rate + p.housing.annual_maintenance_rate)
+            state.home_price_today * (p.housing.annual_property_tax_rate + p.housing.annual_maintenance_rate)
             + p.housing.annual_insurance
         ) * inf_f
         return cost, state.home_value, state.home_value, 0.0
@@ -1777,11 +1797,13 @@ class ProjectionEngine:
         (typically higher) healthcare factor applied to medical OOP, the health-
         insurance premium, and your own long-term care.
         """
-        lif = self._plan.lifestyle
+        lif = state.lifestyle
+        age = self._age_in_year(year)
         med_mult = state.medical_cost_multiplier   # failsafe may cut healthcare costs
 
         medical     = lif.scaled_medical_oop(state.is_married, state.num_children) * hc_f * med_mult
-        pets        = state.num_pets * lif.annual_pet_cost * inf_f
+        has_pets    = lif.pets_until_age is None or age is None or age < lif.pets_until_age
+        pets        = state.num_pets * lif.annual_pet_cost * inf_f * has_pets
         vacation    = (state.vacation_override if state.vacation_override is not None
                        else lif.annual_vacation * inf_f)
         other       = lif.monthly_other_recurring * 12 * inf_f
@@ -1793,7 +1815,6 @@ class ProjectionEngine:
         # Medicare model takes over; life is charged every year until zeroed.
         # Only the health share tracks healthcare inflation; disability/life follow
         # the general rate.
-        age          = self._age_in_year(year)
         medicare_age = self._plan.retirement.medicare_start_age if self._plan.retirement else 65
         health       = (lif.annual_health_insurance_premium * hc_f * med_mult
                         if state.is_working and (age is None or age < medicare_age) else 0.0)
@@ -1846,26 +1867,25 @@ class ProjectionEngine:
         )
 
     def _medicare(self, state: EngineState, year: int, magi: float,
-                  inf_f: float, hc_f: float) -> float:
+                  hc_f: float) -> float:
         """Annual Medicare cost (base premium + IRMAA surcharge) once age >= start.
 
         Requires a RetirementProfile (for age and the premium); returns 0 before
-        Medicare age or when no RetirementProfile is configured. A married couple
-        is assumed to enrol together, so both the base premium and the per-person
-        IRMAA surcharge are charged twice. Premium and surcharge dollars grow at
+        Medicare age or when no RetirementProfile is configured. The base premium and
+        the IRMAA surcharge are charged per person enrolled. Premium and surcharge dollars grow at
         the healthcare rate (``hc_f``); the IRMAA bracket thresholds are CPI-indexed
-        at the general rate (``inf_f``), mirroring how the SSA re-indexes them.
+        at the general rate, mirroring how the SSA re-indexes them.
         """
         rp  = self._plan.retirement
-        age = self._age_in_year(year)
-        if not rp or age is None or age < rp.medicare_start_age:
+        enrolled = self._medicare_enrolled(state.is_married, year)
+        if not enrolled:
             return 0.0
-        enrolled  = 2 if state.is_married else 1
         base      = rp.annual_medicare_premium * hc_f * enrolled
-        surcharge = irmaa_annual_surcharge(magi, state.is_married, inf_f) * hc_f * enrolled
+        surcharge = irmaa_annual_surcharge(magi, state.is_married, self._tax_f(state)) * hc_f * enrolled
+        surcharge *= tax_index(self.first_year, self._plan.investments.annual_healthcare_inflation_rate)
         return base + surcharge
 
-    def _solve_medicare(self, state: EngineState, year: int, inf_f: float, hc_f: float,
+    def _solve_medicare(self, state: EngineState, year: int, hc_f: float,
                         mkt: float, biz_net: float, base_breathing_room: float,
                         k401_total: float, partner_k401: float, brokerage_inflow: float,
                         hsa_remaining: float = 0.0) -> tuple[float, float]:
@@ -1884,15 +1904,13 @@ class ProjectionEngine:
         to the IRMAA bracket widths. Below Medicare age it short-circuits with no
         iteration.
         """
-        rp = self._plan.retirement
-        age = self._age_in_year(year)
-        if rp is None or age is None or age < rp.medicare_start_age:
+        if not self._medicare_enrolled(state.is_married, year):
             # Below Medicare eligibility the cost is $0 regardless of MAGI, so skip
             # the MAGI/withdrawal machinery entirely (the common pre-65 years).
             return 0.0, 0.0
-        if not self._is_retired(year) and self._medicare(state, year, 0.0, inf_f, hc_f) == 0.0:
+        if not self._is_retired(year) and self._medicare(state, year, 0.0, hc_f) == 0.0:
             # Not old enough for Medicare and not tapping the 401k → no feedback.
-            return self._medicare(state, year, self._magi_for_irmaa(state, biz_net), inf_f, hc_f), 0.0
+            return self._medicare(state, year, self._magi_for_irmaa(state, biz_net), hc_f), 0.0
 
         penalty_free = self._is_penalty_free(year)
         order    = self._withdrawal_order(penalty_free)
@@ -1910,7 +1928,7 @@ class ProjectionEngine:
             deficit = max(0.0, -(base_breathing_room - medicare + hsa_for_medicare))
             _, taxable_wd, _, _ = _fund_deficit(available, order, deficit, wd_rate)
             magi = self._magi_for_irmaa(state, biz_net, taxable_wd)
-            updated = self._medicare(state, year, magi, inf_f, hc_f)
+            updated = self._medicare(state, year, magi, hc_f)
             if abs(updated - medicare) < 1.0:
                 return updated, min(updated, hsa_remaining)
             medicare = updated
@@ -2015,7 +2033,7 @@ class ProjectionEngine:
                        capped at the §461(l) limit. _compute_year income-taxes this.
 
         Revenue is stored in state.business_revenue and grown in _advance_state.
-        The initial_investment is deducted from brokerage in the start year.
+        The initial_investment (today's dollars) is deducted from brokerage in the start year.
         """
         biz = self._plan.business
         if biz is None or year < biz.start_year:
@@ -2023,7 +2041,7 @@ class ProjectionEngine:
 
         # One-time initial investment in start year
         if year == biz.start_year and biz.initial_investment > 0:
-            self._fund_purchase(state, biz.initial_investment, year)
+            self._fund_purchase(state, biz.initial_investment * inf_f, year)
 
         # Business sale: liquidate equity into brokerage once, then silence permanently.
         if biz.sale_year is not None and year >= biz.sale_year:
@@ -2045,7 +2063,7 @@ class ProjectionEngine:
         # dollar. The employer half is deductible from AGI.
         se_profit   = max(0.0, net_profit)
         se_base     = se_profit * _SE_TAX_DEDUCTIBLE_SHARE
-        wage_base   = SS_WAGE_BASE * inf_f
+        wage_base   = SS_WAGE_BASE * self._tax_f(state)
         w2_ss_wages = min(max(0.0, state.income_primary), wage_base)
         ss_taxable  = max(0.0, min(se_base, wage_base - w2_ss_wages))
         se_tax      = ss_taxable * _SE_SS_RATE + se_base * _SE_MEDICARE_RATE
@@ -2066,14 +2084,14 @@ class ProjectionEngine:
 
         # --- Solo 401k ---
         # Capped at IRS limit and net profit (can't contribute more than earned)
-        solo_k = min(biz.solo_401k_contribution, LIMIT_SOLO_401K, se_profit)
+        solo_k = min(biz.solo_401k_contribution, LIMIT_SOLO_401K * self._tax_f(state), se_profit)
 
         # --- SEP-IRA ---
         # Up to 25% of net self-employment income (after SE tax deduction)
         sep_base = max(0.0, net_profit - employer_half_deduction)
         sep = min(biz.sep_ira_contribution, 0.25 * sep_base)
         # SEP flows into retirement alongside solo 401k
-        solo_k_total = min(solo_k + sep, LIMIT_SOLO_401K)
+        solo_k_total = min(solo_k + sep, LIMIT_SOLO_401K * self._tax_f(state))
 
         # --- Taxable business income (the amount that lands on the 1040) ---
         # Pass-through profit is ordinary income stacked on W-2 wages, reduced by the
@@ -2087,7 +2105,7 @@ class ProjectionEngine:
                                    - hi_deduction - solo_k_total - qbi_deduction)
         excess_loss_limit = by_filing_status(
             state.is_married, EXCESS_BUSINESS_LOSS_LIMIT_SINGLE,
-            EXCESS_BUSINESS_LOSS_LIMIT_MFJ) * inf_f
+            EXCESS_BUSINESS_LOSS_LIMIT_MFJ) * self._tax_f(state)
         taxable_business_income = max(taxable_business_income, -excess_loss_limit)
 
         # --- Net income to owner (take-home before income tax) ---
@@ -2173,25 +2191,9 @@ class ProjectionEngine:
         total_pmt, total_purchase, total_sale, total_operating = 0.0, 0.0, 0.0, 0.0
 
         for c in state.cars:
-            # --- First purchase (explicit first_buy_year mode) ---
-            if c["purchase_year"] is None:
-                # Car hasn't been bought yet; wait for its first_buy_year
-                if c.get("first_buy_year") == year:
-                    nominal_down = car.down_payment * inf_f
-                    principal, monthly = self._finance_purchase(
-                        state, car.car_price * inf_f, nominal_down,
-                        car.loan_rate, car.loan_term_years, year)
-                    total_purchase += nominal_down
-                    c.update(loan_balance=principal, loan_year=1,
-                             purchase_year=year, monthly_payment=monthly)
-                # Nothing to do before first_buy_year — skip to next car
-                if c["purchase_year"] is None:
-                    continue
-
             # --- Replacement cycle ---
-            years_owned = year - c["purchase_year"]
-            if years_owned > 0 and years_owned % car.replace_every_years == 0:
-                proceeds = self._car_old_proceeds(state, car, year)
+            if year == c["next_buy_year"]:
+                proceeds = self._car_old_proceeds(state, car, year) * inf_f
                 state.brokerage_balance += proceeds
                 total_sale += proceeds
 
@@ -2201,13 +2203,12 @@ class ProjectionEngine:
                     car.loan_rate, car.loan_term_years, year)
                 total_purchase += nominal_down
                 c.update(loan_balance=principal, loan_year=1,
-                         purchase_year=year, monthly_payment=monthly)
+                         next_buy_year=year + car.replace_every_years, monthly_payment=monthly)
 
             # --- Annual loan payment ---
             total_pmt += _pay_loan_year(c, car.loan_rate, car.loan_term_years)
 
             # --- Operating cost (owning the car, independent of the loan) ---
-            # Charged every year the car exists (purchase_year is set above).
             total_operating += car.annual_operating_cost_per_car * inf_f
 
         # --- Kids' first cars ---
@@ -2250,7 +2251,7 @@ class ProjectionEngine:
     def _car_old_proceeds(
         self, state: EngineState, car: CarProfile, year: int
     ) -> float:
-        """Sell old car for residual_value, or hand down to an age-eligible child."""
+        """Today's dollars: sell old car for residual_value, or hand down to an age-eligible child."""
         if not state.child_birth_years:
             return car.residual_value
         if any((year - by) >= car.hand_down_age for by in state.child_birth_years):
@@ -2289,9 +2290,10 @@ class ProjectionEngine:
         # (capped at balance by the caller, so this stays >= 0).
         hsa_bal  = state.hsa_balance * (1 + mkt) + hsa * dep_f - hsa_medical_paid
 
-        r529_growth = (
-            col.early_529_return if year <= col.glide_path_years else col.late_529_return
-        ) if col else mkt
+        # Safer from glide_path_years before the oldest child starts college.
+        near_college = col and state.child_birth_years and (
+            year >= min(state.child_birth_years) + col.start_age - col.glide_path_years)
+        r529_growth = (col.late_529_return if near_college else col.early_529_return) if col else mkt
         col529_bal = max(0.0,
             state.college_529_balance * (1 + r529_growth)
             + annual_529_save * _deposit_growth_factor(r529_growth, period) - drawdown_529
@@ -2385,18 +2387,17 @@ class ProjectionEngine:
         inv = p.investments
         inf = inflation if inflation is not None else inv.annual_inflation_rate
 
-        # Salary real-growth plateau: once the primary reaches salary_growth_peak_age,
+        # Salary real-growth plateau: once each person reaches salary_growth_peak_age,
         # real raises stop — nominal growth is capped at inflation minus the configured
         # real decline (and never lifted above the underlying rate). Needs a
-        # RetirementProfile for age; without one, growth is unchanged. Partner shares
-        # the primary's age basis (no separate partner age is modelled).
-        age = self._age_in_year(snap.year + 1)
-        def _plateau(rate: float) -> float:
+        # RetirementProfile for age; without one, growth is unchanged.
+        def _plateau(rate: float, partner: bool = False) -> float:
+            age = self._age_in_year(snap.year + 1, partner)
             if age is not None and age >= inv.salary_growth_peak_age:
                 return min(rate, inf - inv.salary_real_decline_rate)
             return rate
         sg  = _plateau(salary_growth if salary_growth is not None else inv.annual_salary_growth_rate)
-        psg = _plateau(salary_growth if salary_growth is not None else inv.partner_salary_growth_rate)
+        psg = _plateau(salary_growth if salary_growth is not None else inv.partner_salary_growth_rate, partner=True)
 
         if state.is_working:
             state.income_primary *= (1 + sg)
@@ -2429,8 +2430,8 @@ class ProjectionEngine:
         # Healthcare compounds at its own fixed rate (not the sampled inflation).
         state.cumulative_healthcare_inflation *= (1 + p.investments.annual_healthcare_inflation_rate)
         state.business_equity     = snap.business_equity
-        if self._plan.business and snap.year >= self._plan.business.start_year:
-            state.business_revenue *= (1 + self._plan.business.revenue_growth_rate)
+        if biz := self._plan.business:   # today's dollars until the start year, then its own growth
+            state.business_revenue *= 1 + (biz.revenue_growth_rate if snap.year >= biz.start_year else inf)
 
         if state.is_renting:
             state.monthly_rent *= (1 + p.housing.annual_rent_increase_rate)

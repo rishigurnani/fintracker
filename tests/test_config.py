@@ -2,10 +2,12 @@
 import dataclasses
 import os
 import tempfile
+from datetime import date
+
 import pytest
 
 from fintracker.models import (
-    FilingStatus, State, StrategyToggles, TimelineEvent, CarProfile, KidCarProfile,
+    Deadline, FilingStatus, State, StrategyToggles, TimelineEvent, CarProfile, KidCarProfile,
 )
 from fintracker.config import save_plan, load_plan, load_plan_or_sample, _default_plan
 
@@ -126,3 +128,10 @@ class TestLoadOrSample:
 def test_notes_round_trip_through_config(tmp_path):
     save_plan(dataclasses.replace(_default_plan(), notes="See https://example.com"), tmp_path / "n.yaml")
     assert load_plan(tmp_path / "n.yaml").notes == "See https://example.com"
+
+
+def test_event_deadline_round_trips(tmp_path):
+    wed = TimelineEvent(year=2, description="Wed", marriage=True, deadline=Deadline(date(2027, 12, 31), "Joint brackets"))
+    plan = dataclasses.replace(_default_plan(), timeline_events=[wed, TimelineEvent(year=3, description="Kid")])
+    save_plan(plan, tmp_path / "d.yaml")
+    assert load_plan(tmp_path / "d.yaml").timeline_events == plan.timeline_events

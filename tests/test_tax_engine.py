@@ -14,7 +14,7 @@ from fintracker.models import (
     FilingStatus, State,
     IncomeProfile, InvestmentProfile, StrategyToggles,
 )
-from fintracker.tax_engine import TaxEngine, _apply_brackets
+from fintracker.tax_engine import _STATE_TAX_CONFIGS, _state_brackets, TaxEngine, _apply_brackets
 
 
 # ---------------------------------------------------------------------------
@@ -73,18 +73,18 @@ class TestFederalTax:
         assert r.state_income_tax == 0.0
 
     def test_low_income_single_10pct_bracket(self):
-        # $20k gross: std deduction $14,600 → taxable = $5,400 → 10% bracket → $540
+        # $20k gross: std deduction $16,600 → taxable = $3,400 → 10% bracket → $340
         r = self._result(20_000, FilingStatus.SINGLE)
-        assert r.federal_income_tax == pytest.approx(540.0, abs=1.0)
+        assert r.federal_income_tax == pytest.approx(340.0, abs=1.0)
 
     def test_single_crosses_22pct_bracket(self):
-        # $80k gross: taxable = 80k - 14.6k = 65.4k
-        # 10%: 0-11.6k = $1,160
-        # 12%: 11.6-47.15k = $4,266
-        # 22%: 47.15-65.4k = $4,015
-        # Total ≈ $9,441
+        # $80k gross: taxable = 80k - 16.6k = 63.4k
+        # 10%: 0-12.8k = $1,280
+        # 12%: 12.8-52.025k = $4,707
+        # 22%: 52.025-63.4k = $2,502.50
+        # Total = $8,489.50
         r = self._result(80_000, FilingStatus.SINGLE)
-        assert r.federal_income_tax == pytest.approx(9_441.0, abs=50.0)
+        assert r.federal_income_tax == pytest.approx(8_489.5, abs=1.0)
 
     def test_mfj_standard_deduction_is_double(self):
         # Same gross income, MFJ has higher std deduction → lower tax
@@ -93,11 +93,11 @@ class TestFederalTax:
         assert mfj.federal_income_tax < single.federal_income_tax
 
     def test_social_security_wage_base_cap(self):
-        # Above SS wage base ($168,600): SS doesn't increase further
+        # Above SS wage base ($192,300): SS doesn't increase further
         r_below = self._result(160_000, FilingStatus.SINGLE)
         r_above = self._result(200_000, FilingStatus.SINGLE)
         # SS should be capped for the higher income
-        assert r_above.social_security_tax == pytest.approx(168_600 * 0.062, abs=1.0)
+        assert r_above.social_security_tax == pytest.approx(192_300 * 0.062, abs=1.0)
         assert r_below.social_security_tax < r_above.social_security_tax
 
     def test_additional_medicare_tax_single(self):
@@ -226,11 +226,15 @@ class TestStateTax:
         assert r.state_income_tax == 0.0
 
     def test_georgia_flat_tax(self):
-        # GA flat rate 4.99% (2026); taxable = gross - GA std deduction ($15k single)
+        # GA flat rate: 4.99% (2026) less one expected cut; taxable = gross - std deduction
         gross = 100_000
         r = self._calc(gross, State.GEORGIA)
-        expected = max(0, gross - 15_000) * 0.0499
+        expected = max(0, gross - 15_375) * 0.049275
         assert r.state_income_tax == pytest.approx(expected, abs=1.0)
+
+    def test_georgia_rate_falls_to_its_floor(self):
+        rates = [_state_brackets(_STATE_TAX_CONFIGS[State.GEORGIA], y)[0][1] for y in (2026, 2034, 2042, 2060)]
+        assert rates == pytest.approx([0.0499, 0.0449, 0.0399, 0.0399])
 
     def test_georgia_mfj_std_deduction_doubles(self):
         gross = 200_000
@@ -338,7 +342,7 @@ class TestInflationIndexing:
         # nominal terms); the Additional Medicare threshold is statutorily fixed.
         factor = 2.0
         t = self._tax(400_000, factor)
-        # SS taxed up to the indexed wage base (168_600 * 2 = 337_200).
-        assert t.social_security_tax == pytest.approx(168_600 * 2.0 * 0.062, rel=1e-9)
+        # SS taxed up to the indexed wage base (192_300 * 2 = 384_600).
+        assert t.social_security_tax == pytest.approx(192_300 * 2.0 * 0.062, rel=1e-9)
         # Additional Medicare still kicks in at the fixed 200k (not 400k).
         assert t.additional_medicare_tax > 0

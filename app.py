@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+import re
+from datetime import date
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
@@ -17,14 +19,18 @@ from fintracker.models import (
     FilingStatus, State,
     IncomeProfile, HousingProfile, LifestyleProfile,
     BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile, EmployerMatch, MatchTier,
-    RothContributionPhase, InvestmentProfile, StrategyToggles, FinancialPlan, TimelineEvent,
+    InvestmentProfile, StrategyToggles, FinancialPlan, TimelineEvent,
     Failsafe, FailsafeCondition, FailsafeAction,
+    CollegeProfile, Deadline, KidCarProfile, RetirementProfile, EVENT_AMOUNTS,
 )
+from fintracker.constants import HSA_LIMIT_FAMILY, LIMIT_401K_CATCHUP, LIMIT_SOLO_401K, ROTH_IRA_LIMIT
 from fintracker.tax_engine import TaxEngine, state_display_name
 from fintracker.mortgage import MortgageCalculator
 from fintracker.strategies import StrategyEngine
 from fintracker.projections import ProjectionEngine, PENALTY_FREE_AGE
+from fintracker import config
 from fintracker.config import load_plan_or_sample, save_plan
+from fintracker.timeline import plan_notices, resolve_plan, year_label
 
 # ─────────────────────────────────────────────────────────────
 # Page config
@@ -194,22 +200,81 @@ def _seed(key: str, default):
     return key
 
 
+_PERCENT = re.compile("rate|pct|yield|return|haircut|factor|multiplier")
+
+
+def _label(name: str) -> str:
+    """A setting's YAML name as an input label: ``pmi_annual_rate`` → ``PMI annual rate (%)``."""
+    text = re.sub("hsa|pmi|aotc|ira", lambda m: m[0].upper(), name.replace("_", " ").removesuffix(" pct"))
+    return text[0].upper() + text[1:] + (" (%)" if _PERCENT.search(name) else "")
+
+
+def _spec_input(key: str, value, name: str, cast, default, *_):
+    """One input for a config-spec field. Optional fields (default None) can be left blank."""
+    label = _label(name)
+    if cast is bool:
+        return st.toggle(label, key=_seed(key, value))
+    if cast is config._date:
+        return st.date_input(label, value=None, key=_seed(key, value), min_value=date(1900, 1, 1), max_value=date(2150, 1, 1))
+    blank = {"value": None} if default is None else {}
+    if _PERCENT.search(name):
+        shown = st.number_input(label, step=0.1, key=_seed(key, None if value is None else round(value * 100, 6)), **blank)
+        return None if shown is None else round(shown / 100, 8)
+    if isinstance(cast(1), int):
+        return st.number_input(label, min_value=0, step=1, key=_seed(key, value), **blank)
+    return st.number_input(label, min_value=0.0, step=1.0 if "month" in name else 100.0, format="%.0f",
+                           key=_seed(key, value), **blank)
+
+
+def _spec_inputs(base, spec, skip=()) -> dict:
+    """An input for every spec field not in ``skip``, starting from ``base``'s values."""
+    return {name: _spec_input(f"w_{type(base).__name__}_{name}", getattr(base, name), name, *rest)
+            for name, *rest in spec if name not in skip}
+
+
+def _fill(base, spec, **drawn):
+    """``base`` with a section's own inputs (``drawn``) applied, plus a "More settings" input
+    for every other field in its config spec, so no YAML setting is dropped or left out."""
+    if {name for name, *_ in spec} <= drawn.keys():
+        return dataclasses.replace(base, **drawn)
+    with st.sidebar.expander("More settings"):
+        return dataclasses.replace(base, **drawn, **_spec_inputs(base, spec, drawn))
+
+
+def _optional_part(label: str, current, cls, spec):
+    """A toggle for an optional part of the plan, then all of its settings; None when off."""
+    if not st.sidebar.toggle(label, key=_seed(f"w_on_{cls.__name__}", current is not None)):
+        return None
+    with st.sidebar:
+        return dataclasses.replace(current or cls(), **_spec_inputs(current or cls(), spec))
+
+
+def _year_input(box, label: str, plan, value: int, lo: int = 1, **kw) -> int:
+    """A projection-year input captioned with the real year it means (0 = no year)."""
+    year = int(box.number_input(label, min_value=lo, max_value=60, value=value, **kw))
+    if year:
+        box.caption(f"Year {year} = {year_label(plan, year)}")
+    return year
+
+
+_DEFAULT_CHILDCARE = [ChildcarePhase(0, 2, 2_500), ChildcarePhase(3, 4, 1_500),
+                      ChildcarePhase(5, 12, 600), ChildcarePhase(13, 17, 150)]
+
+
 def _childcare_phase_inputs(d_cp) -> ChildcareProfile:
     """Render age-based childcare cost inputs and return the profile."""
     st.sidebar.caption(
         "Define monthly costs per child at each age. "
         "Ages not covered default to $0. Costs inflate annually."
     )
-    specs = [(0, 2, 2_500, "Infant/Toddler (0–2)"), (3, 4, 1_500, "Preschool (3–4)"),
-             (5, 12, 600, "School-age (5–12)"), (13, 17, 150, "Teen (13–17)")]
     phases = []
-    for i, (a_start, a_end, fallback, label) in enumerate(specs):
-        default_cost = int(d_cp.phases[i].monthly_cost) if d_cp and len(d_cp.phases) > i else fallback
-        cost = st.sidebar.number_input(
-            f"{label} – monthly cost/child ($)", min_value=0, max_value=15_000,
-            value=default_cost, step=50, key=f"cc_{a_start}_{a_end}",
-        )
-        phases.append(ChildcarePhase(age_start=a_start, age_end=a_end, monthly_cost=float(cost)))
+    for i, p in enumerate(d_cp.phases if d_cp and d_cp.phases else _DEFAULT_CHILDCARE):
+        cols = st.sidebar.columns([1, 1, 2])
+        phases.append(ChildcarePhase(
+            age_start=cols[0].number_input("From age", 0, 30, key=_seed(f"w_cc_from_{i}", p.age_start)),
+            age_end=cols[1].number_input("To age", 0, 30, key=_seed(f"w_cc_to_{i}", p.age_end)),
+            monthly_cost=float(cols[2].number_input("Monthly cost/child ($)", 0, 15_000, step=50,
+                                                    key=_seed(f"w_cc_cost_{i}", int(p.monthly_cost))))))
     return ChildcareProfile(phases=phases)
 
 
@@ -237,11 +302,12 @@ def _income_section(defaults) -> IncomeProfile:
         "State", options=state_options,
         key=_seed("w_state", d_inc.state.value if d_inc else "GA"),
     )
-    other_rate = 0.05
+    other_rate = _wd(d_inc, "other_state_flat_rate", 0.05)
     if state_val == "OTHER":
         other_rate = st.sidebar.slider("State Flat Tax Rate (%)", 0.0, 15.0, _wd(d_inc, "other_state_flat_rate", 5.0, lambda v: v * 100), 0.1) / 100
 
-    income = IncomeProfile(
+    income = _fill(
+        d_inc or IncomeProfile(gross_annual_income=0), config._INCOME_SPEC,
         gross_annual_income=float(gross),
         spouse_gross_annual_income=float(spouse),
         filing_status=FilingStatus(filing),
@@ -262,8 +328,8 @@ def _housing_section(defaults) -> HousingProfile:
             value=_wd(d_hou, "monthly_rent", 2_000, int), step=100,
         )
         _hou_base = d_hou if d_hou else HousingProfile(home_price=0, down_payment=0, interest_rate=0.0)
-        housing = dataclasses.replace(
-            _hou_base,
+        housing = _fill(
+            _hou_base, config._HOUSING_SPEC,
             home_price=0.0, down_payment=0.0, interest_rate=0.0,
             is_renting=True, monthly_rent=float(monthly_rent),
         )
@@ -278,17 +344,15 @@ def _housing_section(defaults) -> HousingProfile:
         )
         rate = st.sidebar.slider(
             "Mortgage Rate (%)", 2.0, 12.0,
-            float(d_hou.interest_rate * 100) if d_hou else 6.5, 0.125,
+            _wd(d_hou, "interest_rate", 0.0) * 100 or 6.5, 0.125,
         )
         _hou_base = d_hou if d_hou else HousingProfile(home_price=0, down_payment=0, interest_rate=0.0)
-        housing = dataclasses.replace(
-            _hou_base,
+        housing = _fill(
+            _hou_base, config._HOUSING_SPEC,
             home_price=float(home_price),
             down_payment=float(down_pmt),
             interest_rate=rate / 100,
             is_renting=False,
-            annual_property_tax_rate=_wd(d_hou, "annual_property_tax_rate", 0.012, float),
-            annual_insurance=_wd(d_hou, "annual_insurance", 2_000, float),
         )
     return housing
 
@@ -324,7 +388,7 @@ def _lifestyle_section(defaults) -> LifestyleProfile:
         "Pets", min_value=0, max_value=10,
         value=_wd(d_lif, "num_pets", 0, int),
     )
-    annual_pet = 0.0
+    annual_pet = _wd(d_lif, "annual_pet_cost", 0.0)   # kept for a later "new pet" event
     if num_pets > 0:
         annual_pet = st.sidebar.number_input(
             "Annual Pet Cost  (inflated yearly)", min_value=0, max_value=20_000,
@@ -384,8 +448,8 @@ def _lifestyle_section(defaults) -> LifestyleProfile:
         value=_wd(d_lif, "monthly_other_recurring", 500, int), step=100,
     )
     _lif_base = d_lif if d_lif else LifestyleProfile()
-    lifestyle = dataclasses.replace(
-        _lif_base,
+    lifestyle = _fill(
+        _lif_base, config._LIFESTYLE_SPEC,
         num_children=int(num_children),
         monthly_childcare=float(monthly_childcare),
         childcare_profile=childcare_profile,
@@ -411,7 +475,7 @@ def _pct_default(loaded_amount, salary) -> float:
     return round(loaded_amount / salary * 100, 1)
 
 
-def _k401_contribution_input(label, salary, default_amount, default_pct, key, limit=30_500) -> float:
+def _k401_contribution_input(label, salary, default_amount, default_pct, key, limit=LIMIT_401K_CATCHUP) -> float:
     """Render a `$ amount` / `% of salary` 401k input and return the annual dollars."""
     mode = st.sidebar.radio(
         f"{label} 401k input mode", ["$ amount", "% of salary"],
@@ -431,7 +495,7 @@ def _k401_contribution_input(label, salary, default_amount, default_pct, key, li
     ))
 
 
-def _employer_match_inputs(d_em) -> 'EmployerMatch | None':
+def _employer_match_inputs(d_em, plan) -> 'EmployerMatch | None':
     """Render the employer 401k match formula; return an EmployerMatch or None."""
     st.sidebar.subheader("🏦 Employer 401k Match")
     if not st.sidebar.toggle("Employer offers 401k match", value=d_em is not None):
@@ -452,14 +516,14 @@ def _employer_match_inputs(d_em) -> 'EmployerMatch | None':
             prev = existing_tiers[ti] if ti < len(existing_tiers) else None
             tc1, tc2 = st.columns(2)
             mp = tc1.number_input(
-                f"Tier {ti+1}: match %", 0, 200,
-                int((prev.match_pct if prev else (1.0 if ti == 0 else 0.5)) * 100),
+                f"Tier {ti+1}: match %", 0.0, 200.0,
+                round((prev.match_pct if prev else (1.0 if ti == 0 else 0.5)) * 100, 4), 1.0,
                 key=f"em_mp_{ti}",
                 help="Employer matches this % of your contribution in this tier.",
             ) / 100
             up = tc2.number_input(
-                f"Tier {ti+1}: up to % salary", 1, 25,
-                int((prev.up_to_pct_of_salary if prev else 0.06) * 100),
+                f"Tier {ti+1}: up to % salary", 0.0, 100.0,
+                round((prev.up_to_pct_of_salary if prev else 0.06) * 100, 4), 0.5,
                 key=f"em_up_{ti}",
                 help="Employee contribution eligible for this tier (% of gross salary).",
             ) / 100
@@ -469,9 +533,8 @@ def _employer_match_inputs(d_em) -> 'EmployerMatch | None':
             value=int(d_em.annual_cap) if (d_em and d_em.annual_cap) else 0, step=500,
             help="Absolute dollar ceiling on total employer match per year.",
         )
-        em_vest = st.number_input(
-            "Vesting (years, 0 = immediate)", min_value=0, max_value=10,
-            value=_wd(d_em, "vesting_years", 0, int),
+        em_vest = _year_input(
+            st, "Vesting (years, 0 = immediate)", plan, _wd(d_em, "vesting_years", 0, int), lo=0,
             help="Cliff vesting: match forfeited if you leave before this year.",
         )
         em_ps = st.number_input(
@@ -511,7 +574,6 @@ def _investments_section(defaults) -> InvestmentProfile:
     gross = _wd(d_inc, "gross_annual_income", 120_000, int)
     spouse = _wd(d_inc, "spouse_gross_annual_income", 0, int)
     roth_annual = _wd(d_inv, "annual_roth_ira_contribution", 7_000.0, float)
-    roth_schedule = _wd(d_inv, "roth_contribution_schedule", None)
     st.sidebar.header("📊 Investments & Savings")
     liquid_cash = st.sidebar.number_input(
         "Current Liquid Cash  (current)", min_value=0, max_value=10_000_000,
@@ -552,7 +614,7 @@ def _investments_section(defaults) -> InvestmentProfile:
             key="pk401",
         )
     hsa = st.sidebar.number_input(
-        "Annual HSA Contribution  (fixed)", min_value=0, max_value=8_300,
+        "Annual HSA Contribution  (fixed)", min_value=0, max_value=HSA_LIMIT_FAMILY,
         value=_wd(d_inv, "annual_hsa_contribution", 4_150, int), step=100,
     )
     c529 = st.sidebar.number_input(
@@ -560,9 +622,11 @@ def _investments_section(defaults) -> InvestmentProfile:
         value=_wd(d_inv, "annual_529_contribution", 0, int), step=500,
     )
 
-    employer_match = _employer_match_inputs(_wd(d_inv, "employer_match", None))
+    employer_match = _employer_match_inputs(_wd(d_inv, "employer_match", None), defaults)
 
-    investments = InvestmentProfile(
+    return _fill(
+        d_inv or InvestmentProfile(), config._INVESTMENTS_SPEC,
+        annual_roth_ira_contribution=roth_annual,   # edited under Strategies
         current_liquid_cash=float(liquid_cash),
         current_retirement_balance=float(retirement_bal),
         current_brokerage_balance=float(brokerage_bal),
@@ -581,8 +645,7 @@ def _investments_section(defaults) -> InvestmentProfile:
         annual_salary_growth_rate=float(st.sidebar.slider("Your Salary Growth (%)", 0.0, 15.0,
             _wd(d_inv, "annual_salary_growth_rate", 4.0, lambda v: v * 100), 0.5)) / 100,
         partner_salary_growth_rate=float(st.sidebar.slider("Partner Salary Growth (%)", 0.0, 15.0,
-            _wd(d_inv, "partner_salary_growth_rate", 4.0, lambda v: v * 100), 0.5)) / 100
-            if spouse > 0 else 0.04,
+            _wd(d_inv, "partner_salary_growth_rate", 4.0, lambda v: v * 100), 0.5)) / 100,
         annual_home_appreciation_rate=float(st.sidebar.slider("Home Appreciation (%)", 0.0, 10.0, _wd(d_inv, "annual_home_appreciation_rate", 3.5, lambda v: v * 100), 0.5)) / 100,
         auto_invest_surplus=st.sidebar.toggle(
             "Auto-Invest Surplus",
@@ -603,71 +666,18 @@ def _investments_section(defaults) -> InvestmentProfile:
         current_roth_ira_balance=float(roth_bal_current),
         **pension,
     )
-    # Preserve fields not exposed in sidebar (partner_salary_growth_rate when solo,
-    # annual_roth_ira_contribution, annual_brokerage_contribution)
-    _inv_base = d_inv if d_inv else InvestmentProfile()
-    investments = dataclasses.replace(
-        investments,
-        annual_roth_ira_contribution=roth_annual,
-        roth_contribution_schedule=roth_schedule,
-        annual_brokerage_contribution=_inv_base.annual_brokerage_contribution,
-        # partner_salary_growth_rate: sidebar only shows it when spouse > 0;
-        # preserve the loaded value when spouse income is 0 at sidebar time
-        partner_salary_growth_rate=(
-            investments.partner_salary_growth_rate
-            if spouse > 0 else _inv_base.partner_salary_growth_rate
-        ),
-    )
-    return investments
 
 
-def _backdoor_roth_inputs(d_inc, roth_annual, roth_schedule, investments) -> InvestmentProfile:
-    """Render backdoor-Roth contribution controls; return investments with roth fields set."""
-    _roth_limit = 14_000 if (d_inc and d_inc.filing_status == FilingStatus.MARRIED_FILING_JOINTLY) else 7_000
-    _roth_mode = st.sidebar.radio(
-        "Contribution mode",
-        ["Flat (same every year)", "Phase schedule (varies by year)"],
-        index=1 if roth_schedule else 0,
-        horizontal=True,
-        label_visibility="collapsed",
+def _backdoor_roth_inputs(d_inc, investments) -> InvestmentProfile:
+    """Render the backdoor-Roth contribution control; return investments with it set."""
+    limit = ROTH_IRA_LIMIT * (2 if (d_inc and d_inc.filing_status == FilingStatus.MARRIED_FILING_JOINTLY) else 1)
+    roth_annual = st.sidebar.number_input(
+        "Annual Roth IRA Contribution  (fixed)", min_value=0, max_value=limit,
+        value=int(investments.annual_roth_ira_contribution), step=500,
+        help=f"IRS limit: ${limit:,}/yr. Post-tax — no deduction. Timeline events can change it later. "
+             "Locks for 5 years then penalty-free to withdraw.",
     )
-    if _roth_mode == "Flat (same every year)":
-        roth_annual = st.sidebar.number_input(
-            "Annual Roth IRA Contribution  (fixed)",
-            min_value=0, max_value=_roth_limit,
-            value=int(roth_annual) if roth_annual else _roth_limit,
-            step=500,
-            help=f"IRS limit: ${_roth_limit:,}/yr. Post-tax — no deduction. "
-                 "Locks for 5 years then penalty-free to withdraw.",
-        )
-        return dataclasses.replace(investments,
-            annual_roth_ira_contribution=float(roth_annual),
-            roth_contribution_schedule=None)
-    st.sidebar.caption(
-        f"Define phases by projection year. Years not in any phase contribute $0. "
-        f"IRS max: ${_roth_limit:,}/yr."
-    )
-    _existing = roth_schedule or []
-    _n_phases = st.sidebar.number_input(
-        "Number of phases", min_value=1, max_value=10,
-        value=max(1, len(_existing)), step=1,
-    )
-    _new_phases = []
-    for _pi in range(int(_n_phases)):
-        _prev = _existing[_pi] if _pi < len(_existing) else None
-        _pc1, _pc2, _pc3 = st.sidebar.columns(3)
-        _ys = _pc1.number_input("Start yr", 1, 40,
-            _prev.year_start if _prev else 1, key=f"rp_ys_{_pi}")
-        _ye = _pc2.number_input("End yr", 1, 40,
-            _prev.year_end if _prev else 5, key=f"rp_ye_{_pi}")
-        _am = _pc3.number_input("$/yr", 0, _roth_limit,
-            int(_prev.annual_amount if _prev else _roth_limit),
-            step=500, key=f"rp_am_{_pi}")
-        _new_phases.append(RothContributionPhase(
-            year_start=int(_ys), year_end=int(_ye), annual_amount=float(_am)))
-    return dataclasses.replace(investments,
-        annual_roth_ira_contribution=0.0,
-        roth_contribution_schedule=_new_phases)
+    return dataclasses.replace(investments, annual_roth_ira_contribution=float(roth_annual))
 
 
 _ROTH_LADDERS = {"Off": None, "Pension, 5 equal years": "pension", "Fill a bracket until RMDs": "fill_bracket"}
@@ -688,13 +698,9 @@ def _roth_ladder_inputs(d_str) -> dict:
 def _strategies_section(defaults):
     d_str = defaults.strategies if defaults else None
     d_inc = defaults.income if defaults else None
-    investments = defaults.investments if defaults else InvestmentProfile()
-    roth_annual = float(defaults.investments.annual_roth_ira_contribution) if defaults else 7_000.0
-    roth_schedule = defaults.investments.roth_contribution_schedule if defaults else None
+    investments = defaults.investments if defaults else InvestmentProfile(annual_roth_ira_contribution=7_000)
     st.sidebar.header("🎯 Tax Strategies")
-    _str_base = d_str if d_str else StrategyToggles()
-    strategies = dataclasses.replace(
-        _str_base,
+    drawn = dict(
         maximize_hsa=st.sidebar.toggle("Maximize HSA", value=_wd(d_str, "maximize_hsa", True)),
         maximize_401k=st.sidebar.toggle("Maximize 401k", value=_wd(d_str, "maximize_401k", True)),
         use_529_state_deduction=st.sidebar.toggle("Use 529 State Deduction", value=_wd(d_str, "use_529_state_deduction", False)),
@@ -708,14 +714,11 @@ def _strategies_section(defaults):
         ),
     )
     # Contribution schedule — shown only when toggle is ON
-    if strategies.use_backdoor_roth:
-        investments = _backdoor_roth_inputs(d_inc, roth_annual, roth_schedule, investments)
+    if drawn["use_backdoor_roth"]:
+        investments = _backdoor_roth_inputs(d_inc, investments)
 
-    strategies = dataclasses.replace(
-        strategies,
-        retirement_withdrawal_order=_withdrawal_order_input(d_str),
-    )
-    return strategies, investments
+    drawn["retirement_withdrawal_order"] = _withdrawal_order_input(d_str)
+    return _fill(d_str or StrategyToggles(), config._STRATEGIES_SPEC, **drawn), investments
 
 
 # Preset withdrawal orders (cash first, Roth basis last). None ⇒ engine derives
@@ -731,12 +734,9 @@ _WITHDRAWAL_ORDER_PRESETS = {
 
 def _withdrawal_order_input(d_str):
     """Retirement withdrawal-order preset selector; returns an order list or None."""
-    labels = list(_WITHDRAWAL_ORDER_PRESETS)
-    current = _wd(d_str, "retirement_withdrawal_order", None)
-    try:
-        idx = list(_WITHDRAWAL_ORDER_PRESETS.values()).index(current)
-    except ValueError:
-        idx = 0  # a custom/unrecognised order falls back to showing "Auto"
+    current, presets = _wd(d_str, "retirement_withdrawal_order", None), dict(_WITHDRAWAL_ORDER_PRESETS)
+    if current not in presets.values():
+        presets["Custom (from your YAML)"] = current
     with st.sidebar.expander("🏦 Retirement withdrawal order"):
         st.caption(
             "Which accounts fund spending once you're retired. 401k/IRA draws are "
@@ -744,9 +744,9 @@ def _withdrawal_order_input(d_str):
             "always first, Roth basis last."
         )
         choice = st.radio(
-            "Order", labels, index=idx, label_visibility="collapsed",
+            "Order", list(presets), index=list(presets.values()).index(current), label_visibility="collapsed",
         )
-    return _WITHDRAWAL_ORDER_PRESETS[choice]
+    return presets[choice]
 
 
 def _car_section(defaults) -> 'CarProfile | None':
@@ -755,7 +755,8 @@ def _car_section(defaults) -> 'CarProfile | None':
     has_car = st.sidebar.toggle("Model car purchases", value=d_car is not None)
     car = None
     if has_car:
-        car = CarProfile(
+        car = _fill(
+            d_car or CarProfile(), config._CAR_SPEC,
             car_price=st.sidebar.number_input(
                 "Car price  (inflated yearly)", min_value=0, max_value=200_000,
                 value=_wd(d_car, "car_price", 25_000, int), step=1_000,
@@ -768,13 +769,11 @@ def _car_section(defaults) -> 'CarProfile | None':
                 "Loan rate (%)", 0.0, 20.0,
                 float(d_car.loan_rate * 100) if d_car else 6.5, 0.25,
             ) / 100,
-            loan_term_years=st.sidebar.selectbox(
-                "Loan term (years)", [3, 4, 5, 6, 7],
-                index=[3,4,5,6,7].index(d_car.loan_term_years) if d_car else 2,
+            loan_term_years=st.sidebar.number_input(
+                "Loan term (years)", 1, 30, _wd(d_car, "loan_term_years", 5),
             ),
-            replace_every_years=st.sidebar.selectbox(
-                "Replace every (years)", [5, 7, 8, 10, 12, 15],
-                index=[5,7,8,10,12,15].index(d_car.replace_every_years) if d_car else 3,
+            replace_every_years=st.sidebar.number_input(
+                "Replace every (years)", 1, 60, _wd(d_car, "replace_every_years", 10),
             ),
             residual_value=st.sidebar.number_input(
                 "Sell old car for  (inflated yearly)", min_value=0, max_value=30_000,
@@ -786,9 +785,8 @@ def _car_section(defaults) -> 'CarProfile | None':
                 value=_wd(d_car, "hand_down_age", 16, int), step=1,
                 help="Minimum child age to receive the handed-down car instead of selling it.",
             ),
-            num_cars=st.sidebar.selectbox(
-                "Number of cars", [1, 2, 3],
-                index=(d_car.num_cars - 1) if d_car else 0,
+            num_cars=st.sidebar.number_input(
+                "Number of cars", 1, 10, _wd(d_car, "num_cars", 1),
             ),
             annual_insurance_per_car=st.sidebar.number_input(
                 "Insurance per car / yr  (inflated yearly)", min_value=0, max_value=20_000,
@@ -808,7 +806,18 @@ def _car_section(defaults) -> 'CarProfile | None':
                 value=_wd(d_car, "annual_registration_per_car", 200, int), step=50,
             ),
         )
+        car.next_purchase_years = _next_purchase_inputs(car, defaults)
+        car.kids_car = _optional_part("Buy each child a first car", car.kids_car, KidCarProfile, config._KID_CAR_SPEC)
     return car
+
+
+def _next_purchase_inputs(car, plan) -> 'list[int] | None':
+    """The year each car is next replaced, or None to stagger them automatically."""
+    years = car.next_purchase_years or []
+    if not st.sidebar.toggle("Set each car's next purchase year", key=_seed("w_next_buy", bool(years))):
+        return None
+    return [_year_input(st.sidebar, f"Car {i + 1}: next purchase year", plan, years[i] if i < len(years) else 1,
+                        lo=-40, key=f"next_buy_{i}") for i in range(car.num_cars)]
 
 
 def _business_section(defaults) -> 'BusinessProfile | None':
@@ -819,8 +828,10 @@ def _business_section(defaults) -> 'BusinessProfile | None':
     if has_business:
         with st.sidebar.expander("Business parameters", expanded=True):
             biz_revenue = st.number_input(
-                "Annual gross revenue  (own rate)", min_value=0, max_value=10_000_000,
+                "Annual gross revenue  (first year, today's $)", min_value=0, max_value=10_000_000,
                 value=_wd(d_biz, "annual_revenue", 200_000, int), step=5_000,
+                help="Rises with inflation until the start year, then at the growth rate below. "
+                     "Once the business is running, enter its current revenue.",
             )
             biz_expense_ratio = st.slider(
                 "Operating expense ratio (%)", 0.0, 95.0,
@@ -831,13 +842,12 @@ def _business_section(defaults) -> 'BusinessProfile | None':
                 "Revenue growth rate (%/yr)", 0.0, 30.0,
                 float(d_biz.revenue_growth_rate * 100) if d_biz else 5.0, 0.5,
             ) / 100
-            biz_start = st.number_input(
-                "Start year", min_value=1, max_value=50,
-                value=_wd(d_biz, "start_year", 1, int),
+            biz_start = _year_input(
+                st, "Start year", defaults, _wd(d_biz, "start_year", 1, int),
                 help="Projection year the business starts generating income.",
             )
             biz_invest = st.number_input(
-                "Initial investment  (current)", min_value=0, max_value=5_000_000,
+                "Initial investment  (today's $)", min_value=0, max_value=5_000_000,
                 value=_wd(d_biz, "initial_investment", 0, int), step=5_000,
                 help="One-time acquisition/startup cost drawn from brokerage in start year.",
             )
@@ -846,9 +856,8 @@ def _business_section(defaults) -> 'BusinessProfile | None':
                 _wd(d_biz, "equity_multiple", 3.0, float), 0.5,
                 help="Business value = net profit × this. Set 0 to exclude from net worth.",
             )
-            biz_sale_yr = st.number_input(
-                "Sale year (0 = never sell)", min_value=0, max_value=50,
-                value=int(d_biz.sale_year) if (d_biz and d_biz.sale_year) else 0,
+            biz_sale_yr = _year_input(
+                st, "Sale year (0 = never sell)", defaults, _wd(d_biz, "sale_year", None) or 0, lo=0,
                 help="Sell business in this year; equity proceeds go to brokerage.",
             )
             st.markdown("**Tax & Retirement**")
@@ -863,12 +872,12 @@ def _business_section(defaults) -> 'BusinessProfile | None':
                 help="Annual premium — 100% deductible from AGI for self-employed.",
             )
             biz_solo_k = st.number_input(
-                "Solo 401k contribution  (fixed)", min_value=0, max_value=69_000,
+                "Solo 401k contribution  (fixed)", min_value=0, max_value=LIMIT_SOLO_401K,
                 value=_wd(d_biz, "solo_401k_contribution", 0, int), step=500,
                 help="Owner solo 401k (up to $69k IRS limit). Tracked in retirement balance.",
             )
             biz_sep = st.number_input(
-                "SEP-IRA contribution  (fixed)", min_value=0, max_value=69_000,
+                "SEP-IRA contribution  (fixed)", min_value=0, max_value=LIMIT_SOLO_401K,
                 value=_wd(d_biz, "sep_ira_contribution", 0, int), step=500,
                 help="SEP-IRA (up to 25% of net self-employment income).",
             )
@@ -879,8 +888,8 @@ def _business_section(defaults) -> 'BusinessProfile | None':
                      "50% = equal partnership. Profit, equity, and taxes all scale by this.",
             ) / 100
         _biz_base = d_biz if d_biz else BusinessProfile()
-        business = dataclasses.replace(
-            _biz_base,
+        business = _fill(
+            _biz_base, config._BUSINESS_SPEC,
             annual_revenue=float(biz_revenue),
             expense_ratio=float(biz_expense_ratio),
             revenue_growth_rate=float(biz_growth),
@@ -900,12 +909,12 @@ def _business_section(defaults) -> 'BusinessProfile | None':
 def _event_home_inputs(i, ev_def) -> dict:
     """Home-purchase sub-fields for one timeline event; returns replace() overrides."""
     price = st.number_input(
-        "New home price ($)", min_value=0, max_value=10_000_000,
+        "New home price  (today's $)", min_value=0, max_value=10_000_000,
         value=int(ev_def.new_home_price) if (ev_def and ev_def.new_home_price) else 500_000,
         key=f"ev_hp_{i}",
     )
     down = st.number_input(
-        "Down payment  (current)", min_value=0, max_value=int(price),
+        "Down payment  (today's $)", min_value=0, max_value=int(price),
         value=int(ev_def.new_home_down_payment) if (ev_def and ev_def.new_home_down_payment) else int(price * 0.20),
         key=f"ev_hd_{i}",
     )
@@ -940,15 +949,15 @@ def _event_home_inputs(i, ev_def) -> dict:
     )
 
 
-def _event_inputs(i, ev_def) -> TimelineEvent:
+def _event_inputs(i, ev_def, plan) -> TimelineEvent:
     """Render one timeline event's widgets and return the assembled TimelineEvent."""
-    yr = st.number_input(
-        "Year", min_value=1, max_value=50,
-        value=_wd(ev_def, "year", 1, int), key=f"ev_yr_{i}",
-    )
+    yr = _year_input(st, "Year", plan, _wd(ev_def, "year", 1, int), key=f"ev_yr_{i}")
     desc = st.text_input(
         "Description", value=_wd(ev_def, "description", ""), key=f"ev_desc_{i}",
     )
+    old_deadline = _wd(ev_def, "deadline", None)
+    due = st.date_input("Deadline (blank = none)", value=None, key=_seed(f"w_ev_due_{i}", _wd(old_deadline, "date", None)))
+    why = st.text_input("Deadline reason", key=_seed(f"w_ev_why_{i}", _wd(old_deadline, "reason", ""))) if due else ""
     ev_marriage = st.checkbox(
         "Marriage (→ MFJ filing)", value=_wd(ev_def, "marriage", False), key=f"ev_marry_{i}",
     )
@@ -975,21 +984,26 @@ def _event_inputs(i, ev_def) -> TimelineEvent:
     )
 
     ev_income = st.number_input(
-        "Your new gross income (0 = no change)", min_value=0, max_value=5_000_000,
+        "Your new gross income  (today's $, 0 = no change)", min_value=0, max_value=5_000_000,
         value=int(ev_def.income_change) if (ev_def and ev_def.income_change) else 0, key=f"ev_inc_{i}",
     )
     ev_partner_income = st.number_input(
-        "Partner new gross income (0 = no change)", min_value=0, max_value=5_000_000,
+        "Partner new gross income  (today's $, 0 = no change)", min_value=0, max_value=5_000_000,
         value=int(ev_def.partner_income_change) if (ev_def and ev_def.partner_income_change) else 0, key=f"ev_pinc_{i}",
     )
     ev_expense = st.number_input(
-        "One-time expense ($)", min_value=0, max_value=1_000_000,
+        "One-time expense  (today's $)", min_value=0, max_value=1_000_000,
         value=_wd(ev_def, "extra_one_time_expense", 0, int), key=f"ev_exp_{i}",
     )
     ev_bonus = st.number_input(
-        "One-time income ($)", min_value=0, max_value=1_000_000,
+        "One-time income  (today's $)", min_value=0, max_value=1_000_000,
         value=_wd(ev_def, "extra_one_time_income", 0, int), key=f"ev_bonus_{i}",
     )
+    old_amounts = _wd(ev_def, "amounts", {})
+    now = {**vars(plan.lifestyle), **vars(plan.investments)} if plan else {}
+    changed = st.multiselect("Change a contribution or spending", EVENT_AMOUNTS, format_func=_label,
+                             key=_seed(f"w_ev_amounts_{i}", list(old_amounts)))
+    amounts = {n: _spec_input(f"w_ev_{i}_{n}", float(old_amounts.get(n, now.get(n, 0.0))), n, float, 0.0) for n in changed}
     # Home purchase fields — shown only when buy_home is toggled on
     ev_buy_home = st.checkbox("Buy home", value=_wd(ev_def, "buy_home", False), key=f"ev_buyhome_{i}")
     home = dict(
@@ -1004,6 +1018,8 @@ def _event_inputs(i, ev_def) -> TimelineEvent:
         _ev_base,
         year=int(yr),
         description=desc,
+        deadline=Deadline(due, why) if due else None,
+        amounts=amounts,
         marriage=ev_marriage,
         new_child=ev_child,
         new_pet=ev_pet,
@@ -1042,7 +1058,7 @@ def _events_section(defaults) -> 'list[TimelineEvent]':
             f"Event {i+1}" + (f": {ev_def.description}" if ev_def and ev_def.description else ""),
             expanded=(i == 0),
         ):
-            events.append(_event_inputs(i, ev_def))
+            events.append(_event_inputs(i, ev_def, defaults))
     return events
 
 
@@ -1053,7 +1069,7 @@ _FS_COMPARATORS = ["below", "above"]
 _FS_MATCH = ["any", "all"]
 
 
-def _failsafe_condition_inputs(i, j, cond_def) -> 'FailsafeCondition':
+def _failsafe_condition_inputs(i, j, cond_def, plan) -> 'FailsafeCondition':
     """Widgets for one trigger condition (a `when:` item)."""
     c1, c2 = st.columns(2)
     metric = c1.selectbox(
@@ -1082,13 +1098,8 @@ def _failsafe_condition_inputs(i, j, cond_def) -> 'FailsafeCondition':
     present_value = p1.checkbox("Today's $", value=_wd(cond_def, "present_value", True),
                                 key=f"fs_cpv_{i}_{j}", disabled=is_ratio,
                                 help="Ignored for ratio metrics (already unit-free).")
-    start_year = p2.number_input("Start yr", min_value=1, max_value=60,
-                                 value=_wd(cond_def, "start_year", 1, int), key=f"fs_cs_{i}_{j}")
-    end_year = p3.number_input(
-        "End yr (0=end)", min_value=0, max_value=60,
-        value=int(cond_def.end_year) if (cond_def and cond_def.end_year is not None) else 0,
-        key=f"fs_ce_{i}_{j}",
-    )
+    start_year = _year_input(p2, "Start yr", plan, _wd(cond_def, "start_year", 1, int), key=f"fs_cs_{i}_{j}")
+    end_year = _year_input(p3, "End yr (0=end)", plan, _wd(cond_def, "end_year", None) or 0, lo=0, key=f"fs_ce_{i}_{j}")
     return FailsafeCondition(
         metric=metric, comparator=comparator, threshold=float(threshold),
         present_value=present_value, start_year=int(start_year),
@@ -1151,7 +1162,7 @@ def _failsafe_action_inputs(i, act_def) -> 'FailsafeAction':
     )
 
 
-def _failsafe_inputs(i, fs_def) -> 'Failsafe':
+def _failsafe_inputs(i, fs_def, plan) -> 'Failsafe':
     """Render one failsafe's widgets and return the assembled Failsafe."""
     name = st.text_input("Name", value=_wd(fs_def, "name", f"failsafe {i+1}"), key=f"fs_name_{i}")
     b1, b2 = st.columns(2)
@@ -1177,7 +1188,7 @@ def _failsafe_inputs(i, fs_def) -> 'Failsafe':
     for j in range(int(n_cond)):
         cond_def = fs_def.conditions[j] if (fs_def and j < len(fs_def.conditions)) else None
         st.caption(f"Condition {j+1}")
-        conditions.append(_failsafe_condition_inputs(i, j, cond_def))
+        conditions.append(_failsafe_condition_inputs(i, j, cond_def, plan))
 
     action = _failsafe_action_inputs(i, fs_def.action if fs_def else None)
     return Failsafe(
@@ -1200,8 +1211,15 @@ def _failsafes_section(defaults) -> 'list[Failsafe]':
             f"Failsafe {i+1}" + (f": {fs_def.name}" if (fs_def and fs_def.name) else ""),
             expanded=(i == 0),
         ):
-            out.append(_failsafe_inputs(i, fs_def))
+            out.append(_failsafe_inputs(i, fs_def, defaults))
     return out
+
+
+def _dates_section(defaults) -> dict:
+    st.sidebar.header("📅 Dates")
+    st.sidebar.caption("Locked: every Year number counts from the reference year. Unlocked: from this year.")
+    with st.sidebar:
+        return _spec_inputs(defaults or FinancialPlan, config._PLAN_SPEC, skip={"projection_years"})
 
 
 def _load_config_expander() -> None:
@@ -1261,6 +1279,11 @@ _SECTION_BUILDERS = {
     "🏢 Business":    lambda d, c: c.update(business=_business_section(d)),
     "🗓️ Events":      lambda d, c: c.update(timeline_events=_events_section(d)),
     "🛟 Failsafes":   lambda d, c: c.update(failsafes=_failsafes_section(d)),
+    "🏖️ Retirement":  lambda d, c: c.update(retirement=_optional_part(
+        "Model retirement", _wd(d, "retirement", None), RetirementProfile, config._RETIREMENT_SPEC)),
+    "🎓 College":     lambda d, c: c.update(college=_optional_part(
+        "Model college costs", _wd(d, "college", None), CollegeProfile, config._COLLEGE_SPEC)),
+    "📅 Dates":       lambda d, c: c.update(_dates_section(d)),
 }
 
 
@@ -1304,13 +1327,15 @@ def build_sidebar() -> FinancialPlan:
     projection_years = st.sidebar.slider(
         "Projection Horizon (Years)", 5, 40, _wd(defaults, "projection_years", 30),
     )
-    plan = FinancialPlan(
-        **components,
-        projection_years=int(projection_years),
-        retirement=_wd(defaults, "retirement", None),
-        college=_wd(defaults, "college", None),
-        notes=_wd(defaults, "notes", ""),
-    )
+    st.sidebar.caption(f"Year {projection_years} = {year_label(defaults, projection_years)}")
+    # Sections not shown, and the notes, carry over.
+    components["projection_years"] = int(projection_years)
+    plan = dataclasses.replace(defaults, **components) if defaults else FinancialPlan(**components)
+    try:
+        config.fill_derived(plan)
+    except ValueError as e:   # e.g. retirement without a birthday
+        st.sidebar.error(str(e))
+        st.stop()
 
     # Persist edits so sections not currently shown retain their values
     # across reruns (they feed `defaults` above on the next render).
@@ -1788,40 +1813,10 @@ def _liquidity_warnings(plan, snapshots) -> None:
 
 
 def _retirement_readiness_panel(plan, snapshots, projection_engine) -> None:
-    """Withdrawal-tax controls + retirement readiness metrics (no-op if unconfigured)."""
+    """Retirement readiness metrics (no-op if unconfigured)."""
     if not plan.retirement:
         return
-    # ── Withdrawal tax rates (inline controls, not sidebar) ──────
-    # These let the user model the real tax advantage of Roth vs 401k/brokerage.
-    with st.expander("⚙️ Withdrawal Tax Assumptions (affects Retirement Readiness)", expanded=False):
-        st.caption(
-            "Set estimated tax rates to see your **after-tax** projected balance — "
-            "which makes Roth dollars worth more than 401k or brokerage dollars. "
-            "Leave at 0% to see the raw balance (no tax adjustment, same as before)."
-        )
-        _tc1, _tc2 = st.columns(2)
-        _401k_tax = _tc1.slider(
-            "401k / IRA withdrawal tax rate (%)",
-            0, 45,
-            int(plan.retirement.retirement_withdrawal_tax_rate * 100),
-            1,
-            help="Tax on 401k/IRA withdrawals in retirement (ordinary income rate). "
-                 "Typical: 22–32% for most retirees.",
-        ) / 100
-        _cg_tax = _tc2.slider(
-            "Brokerage capital gains rate (%)",
-            0, 25,
-            int(plan.retirement.capital_gains_tax_rate * 100),
-            1,
-            help="Tax on brokerage gains in retirement (long-term capital gains rate). "
-                 "Typical: 15–20% for most retirees. Roth IRA is always 0%."
-        ) / 100
-        if _401k_tax > 0 or _cg_tax > 0:
-            st.caption(
-                f"After-tax value: 401k/IRA discounted {_401k_tax:.0%}, "
-                f"brokerage discounted {_cg_tax:.0%}, Roth IRA untouched (tax-free)."
-            )
-
+    _401k_tax, _cg_tax = plan.retirement.retirement_withdrawal_tax_rate, plan.retirement.capital_gains_tax_rate
     rr_panel = projection_engine.compute_retirement_readiness(
         snapshots,
         withdrawal_tax_rate=_401k_tax,
@@ -1905,7 +1900,7 @@ def _compute_milestones(plan, snapshots) -> list:
                            f"Year {s.year} · {fmt_dollar(today)} in today's $"))
 
     if not milestones:
-        milestones.append(("Net Worth $1M", f"Not reached in {plan.projection_years} years", ""))
+        milestones.append(("Net Worth $1M", f"Not reached in {len(snapshots)} years", ""))
     return milestones
 
 
@@ -1925,7 +1920,7 @@ def _projection_data_table(df) -> None:
     with st.expander("📋 Full Year-by-Year Projection Table"):
         # ── Annual Cash Flows (what happened this year) ──────────
         st.markdown("**Annual Cash Flows** — income, costs, and surplus for each year")
-        flow_cols = ["Year", "Gross Income", "Taxes", "Net Income", "Housing Cost",
+        flow_cols = ["Year", "When", "Gross Income", "Taxes", "Net Income", "Housing Cost",
                      "Lifestyle Cost", "Car Operating", "401k Withdrawal",
                      "Brokerage Withdrawal", "Roth Withdrawal", "Breathing Room"]
         flow_df = df[flow_cols].copy()
@@ -1947,7 +1942,7 @@ def _projection_data_table(df) -> None:
 
         # ── End-of-Year Balances (where you stand) ───────────────
         st.markdown("**End-of-Year Balances** — cumulative wealth position at end of each year")
-        bal_cols = ["Year", "Retirement", "Brokerage", "HSA",
+        bal_cols = ["Year", "When", "Retirement", "Brokerage", "HSA",
                     "Home Equity", "Mortgage Balance", "Net Worth"]
         bal_df = df[bal_cols].copy()
         for col in ["Retirement", "Brokerage", "HSA",
@@ -1961,6 +1956,7 @@ def _tab_projections(plan, snapshots, projection_engine) -> None:
 
     df = pd.DataFrame([{
         "Year": s.year,
+        "When": year_label(plan, s.year),
         "Gross Income": s.gross_income,
         "Net Income": s.net_income,
         "Housing Cost": s.annual_housing_cost,
@@ -2046,9 +2042,7 @@ def _series_sampling(col, *, noun, hist_help, std_label, std_range, std_default,
 def _mc_simulation_params(plan) -> dict:
     """Render the Monte Carlo parameter controls.
 
-    Returns the run_monte_carlo kwargs plus the MC-only realized death-age range
-    (``death_age_min`` / ``death_age_max``, or None when the lifespan isn't
-    randomized) — the caller applies the latter to plan.retirement before running.
+    Returns the run_monte_carlo kwargs.
     """
     with st.expander("⚙️ Simulation Parameters", expanded=False):
         # Returns and inflation share one control shape (empirical vs parametric),
@@ -2103,48 +2097,10 @@ def _mc_simulation_params(plan) -> dict:
             st.write("")  # nudge the checkbox down to align with the inputs above
             mc_seed = st.checkbox("Fix random seed (reproducible)", value=True)
 
-        # --- Randomized lifespan (realized death-age range) ---
-        # life_expectancy_age stays the PLANNING horizon (what forecasts budget to);
-        # this range is only the realized death each simulation actually draws.
-        st.markdown("---")
-        rp = plan.retirement
-        death_age_min = death_age_max = None
-        if rp is None:
-            st.caption("🎲 **Randomize death age:** add a retirement profile "
-                       "(with a current age) to enable a randomized lifespan.")
-        else:
-            default_le = rp.life_expectancy_age or 90
-            randomize = st.checkbox(
-                "🎲 Randomize death age (lifespan uncertainty)",
-                value=(rp.death_age_min is not None and rp.death_age_max is not None),
-                help="ON: each simulation draws the primary's ACTUAL death age uniformly "
-                     "from the range below and runs to that year; later-year bands then "
-                     "reflect only the simulations still alive (survivors-only). Your "
-                     "life_expectancy_age stays the PLANNING horizon that forward-looking "
-                     "decisions (e.g. the medical-burden failsafe) forecast against — at "
-                     "75 you can't foresee dying at 85. OFF: every sim dies at "
-                     "life_expectancy_age, as before.",
-            )
-            if randomize:
-                dc1, dc2 = st.columns(2)
-                cur = int(rp.current_age)
-                death_age_min = int(dc1.number_input(
-                    "Earliest death age", min_value=cur + 1, max_value=120,
-                    value=int(rp.death_age_min if rp.death_age_min is not None
-                              else max(cur + 1, default_le - 15)),
-                    step=1,
-                ))
-                death_age_max = int(dc2.number_input(
-                    "Latest death age", min_value=death_age_min, max_value=121,
-                    value=int(rp.death_age_max if rp.death_age_max is not None
-                              else max(death_age_min, default_le)),
-                    step=1,
-                ))
     return dict(
         n_sims=int(n_sims), use_hist=use_hist, use_hist_inf=use_hist_inf,
         mkt_std=mkt_std, inf_std=inf_std, sg_std=sg_std, mc_seed=mc_seed,
         block_bs=block_bs, mean_block=float(mean_block),
-        death_age_min=death_age_min, death_age_max=death_age_max,
     )
 
 
@@ -2298,20 +2254,14 @@ def _tab_monte_carlo(plan, snapshots, projection_engine) -> None:
 
     # ── Simulation parameters ────────────────────────────────
     p = _mc_simulation_params(plan)
-    # Apply the (MC-only) realized death-age range onto the plan before running.
-    # Deterministic views ignore these fields, so this doesn't affect other tabs;
-    # mutating the plan also keeps the cached-run key correct (it hashes the plan).
-    if plan.retirement is not None:
-        plan.retirement.death_age_min = p["death_age_min"]
-        plan.retirement.death_age_max = p["death_age_max"]
-        if p["death_age_min"] is not None and p["death_age_max"] is not None:
-            _plan_age = (f" · you plan (forecast) to age {plan.retirement.life_expectancy_age}"
-                         if plan.retirement.life_expectancy_age else "")
-            st.caption(
-                f"⚰️ **Randomized lifespan:** each simulation draws a death age uniformly "
-                f"from **{p['death_age_min']}–{p['death_age_max']}**{_plan_age}. Bands past the "
-                f"earliest deaths reflect only the simulations still alive that year (survivors-only)."
-            )
+    rp = plan.retirement
+    if rp and rp.death_age_min and rp.death_age_max:
+        _plan_age = f" · you plan (forecast) to age {rp.life_expectancy_age}" if rp.life_expectancy_age else ""
+        st.caption(
+            f"⚰️ **Randomized lifespan:** each simulation draws a death age uniformly "
+            f"from **{rp.death_age_min}–{rp.death_age_max}**{_plan_age}. Bands past the "
+            f"earliest deaths reflect only the simulations still alive that year (survivors-only)."
+        )
     n_sims = p["n_sims"]
     params = dict(
         n_simulations=n_sims, seed=42 if p["mc_seed"] else None,
@@ -2478,7 +2428,8 @@ def render_dashboard(plan: FinancialPlan) -> None:
     # ONE tax calculation — used by all tabs
     tax_result = tax_engine.calculate(
         yr1_income_profile, yr1_inv_profile, plan.strategies,
-        num_children=yr1.num_children,
+        num_children=yr1.num_children, inflation_factor=projection_engine.tax_index,
+        tax_year=projection_engine.first_year,
     )
     # Combined federal + state marginal rate for the year-1 tax picture.
     marginal_rate = tax_engine.marginal_rate(
@@ -2534,7 +2485,7 @@ def render_dashboard(plan: FinancialPlan) -> None:
     with c5:
         final_nw = snapshots[-1].net_worth
         st.markdown(metric_card(
-            f"Net Worth (Yr {plan.projection_years})", fmt_dollar(final_nw),
+            f"Net Worth ({year_label(plan, snapshots[-1].year)})", fmt_dollar(final_nw),
         ), unsafe_allow_html=True)
 
     st.markdown("")
@@ -2581,15 +2532,18 @@ def _auto_load_personal_config() -> None:
         from fintracker.config import load_plan
         try:
             st.session_state["loaded_plan"] = load_plan(path)
-        except Exception:
-            pass  # malformed YAML — fall through to defaults silently
+        except Exception as e:
+            st.error(f"Could not load {path.name}: {e}")
+            st.stop()  # never show default numbers as if they were the user's
         return
 
 
 def main():
     _auto_load_personal_config()
     plan = build_sidebar()
-    render_dashboard(plan)
+    for notice in plan_notices(plan):
+        st.warning(notice)
+    render_dashboard(resolve_plan(plan))
 
 
 if __name__ == "__main__":

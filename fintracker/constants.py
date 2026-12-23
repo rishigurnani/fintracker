@@ -1,35 +1,42 @@
 """
-IRS contribution limits and income thresholds (2024 tax year).
+IRS contribution limits and income thresholds for ``TAX_YEAR``.
 
 Single source of truth for the limits that were previously duplicated across
 ``strategies.py`` and ``projections.py`` (and had already drifted — the 401k cap
 was defined as both 23,000 and 30,500 in different modules).
 
-Update these once per year; every engine reads from here.
+Update these once per year, together with ``TAX_YEAR``; every engine reads from here and
+moves them to other years by inflation.
 """
 from __future__ import annotations
 
-# --- HSA (2024) ---
-HSA_LIMIT_SINGLE = 4_150
-HSA_LIMIT_FAMILY = 8_300
-
-# --- 401k / solo 401k (2024) ---
-LIMIT_401K = 23_000            # elective deferral, under age 50
-LIMIT_401K_CATCHUP = 30_500    # age 50+ (base + catch-up)
-LIMIT_SOLO_401K = 69_000       # solo 401k / SEP combined owner limit
+TAX_YEAR = 2027    # the year of every table here and in tax_engine
 
 
-def limit_401k(age: int | None) -> float:
-    """401k elective-deferral ceiling for a person of the given age.
+def tax_index(year: int, inflation_rate: float) -> float:
+    """Factor that moves TAX_YEAR's thresholds and limits to ``year``'s prices."""
+    return (1 + inflation_rate) ** (year - TAX_YEAR)
+
+
+# --- HSA ---
+HSA_LIMIT_SINGLE = 4_500
+HSA_LIMIT_FAMILY = 9_000
+
+# --- 401k / solo 401k ---
+LIMIT_401K = 25_500            # elective deferral, under age 50
+LIMIT_401K_CATCHUP = 34_000    # age 50+ (base + catch-up)
+LIMIT_SOLO_401K = 75_000       # solo 401k / SEP combined owner limit
+
+
+def limit_401k(age: int | None, factor: float = 1.0) -> float:
+    """401k elective-deferral ceiling for a person of the given age, times ``factor`` (indexing).
 
     The catch-up ceiling applies at age 50+.  When ``age`` is ``None`` (no age
     information — e.g. a plan without a RetirementProfile) the catch-up ceiling
     is used: it is the most permissive legal cap and keeps age-agnostic plans
     unchanged.
     """
-    if age is None or age >= 50:
-        return LIMIT_401K_CATCHUP
-    return LIMIT_401K
+    return factor * (LIMIT_401K_CATCHUP if age is None or age >= 50 else LIMIT_401K)
 
 # --- Primary-residence capital-gains exclusion (IRC §121) ---
 # Gain on the sale of a primary residence is excluded up to these amounts.
@@ -38,30 +45,31 @@ def limit_401k(age: int | None) -> float:
 HOME_SALE_EXCLUSION_SINGLE = 250_000
 HOME_SALE_EXCLUSION_MFJ = 500_000
 
-# --- Roth IRA (2024) ---
-ROTH_IRA_LIMIT = 7_000                     # per person, per year
-ROTH_PHASEOUT_SINGLE = (146_000, 161_000)  # MAGI phase-out (single/HoH)
-ROTH_PHASEOUT_MFJ = (230_000, 240_000)     # MAGI phase-out (married filing jointly)
+# --- Roth IRA ---
+ROTH_IRA_LIMIT = 7_500                     # per person, per year
+ROTH_PHASEOUT_SINGLE = (158_000, 173_000)  # MAGI phase-out (single/HoH)
+ROTH_PHASEOUT_MFJ = (250_000, 260_000)     # MAGI phase-out (married filing jointly)
 
-# --- Social Security wage base (2024) ---
+# --- Social Security wage base ---
 # The 12.4% Social Security portion of FICA / self-employment tax stops at this
 # wage base; the 2.9% Medicare portion continues on every dollar above it. Rises
 # with average wages each year in reality, so callers inflation-index it.
-SS_WAGE_BASE = 168_600
+SS_WAGE_BASE = 192_300
 
 # --- SALT deduction cap ---
-# State-and-local-tax itemized deduction is capped at $10,000 (fixed nominal since
-# 2018, NOT inflation-indexed — its real value erodes over a long projection).
-SALT_DEDUCTION_CAP = 10_000
+def salt_deduction_cap(tax_year: int) -> float:
+    """State-and-local-tax deduction cap: $40,000 in 2025, up 1% a year through 2029, then a
+    flat $10,000. (Not modeled: the 2025-2029 cap shrinks above about $500,000 of income.)"""
+    return 40_000 * 1.01 ** (tax_year - 2025) if 2025 <= tax_year <= 2029 else 10_000
 
 # --- Excess business loss limitation (IRC §461(l)) ---
 # A pass-through business loss can offset only this much NON-business income (e.g.
 # W-2 wages) in a single year; any excess becomes an NOL carryforward (not modelled
 # here). UNLIKE the SALT/§121/NIIT caps, this one IS inflation-indexed each year
-# (2018: $250k/$500k → 2024: here), so callers scale it by the projection year's
+# (it was reset lower for 2026), so callers scale it by the projection year's
 # cumulative inflation to keep a taxpayer in the same real cap.
-EXCESS_BUSINESS_LOSS_LIMIT_SINGLE = 305_000   # 2024
-EXCESS_BUSINESS_LOSS_LIMIT_MFJ = 610_000      # 2024
+EXCESS_BUSINESS_LOSS_LIMIT_SINGLE = 264_000
+EXCESS_BUSINESS_LOSS_LIMIT_MFJ = 528_000
 
 # --- Net Investment Income Tax (NIIT) ---
 # 3.8% on the lesser of net investment income and the amount of MAGI above the
@@ -79,25 +87,25 @@ RMD_DIVISORS = (24.6, 23.7, 22.9, 22.0, 21.1, 20.2, 19.4, 18.5, 17.7, 16.8, 16.0
                 3.7, 3.5, 3.4, 3.3, 3.1, 3.0, 2.9, 2.8, 2.7, 2.5, 2.3, 2.0)
 
 
-# --- Medicare IRMAA (2024) ---
+# --- Medicare IRMAA ---
 # Income-Related Monthly Adjustment Amount: a MAGI-tiered surcharge added on top
 # of the base Medicare Part B + Part D premium, charged *per enrolled person*.
 # Each tuple is (MAGI upper bound, annual surcharge per person). The surcharge is
-# the annualised Part B + Part D adjustment for that bracket (2024 figures). The
+# the annualised Part B + Part D adjustment for that bracket. The
 # final bracket's bound is +inf. Thresholds are inflation-indexed by the caller,
 # mirroring how the SSA re-indexes them each year.
 _IRMAA_SURCHARGE_SINGLE: list[tuple[float, float]] = [
-    (103_000,       0.0),
-    (129_000,     994.80),   # Part B +$69.90/mo + Part D +$12.90/mo
-    (161_000,   2_496.00),   # +$174.70/mo + $33.30/mo
-    (193_000,   3_999.60),   # +$279.50/mo + $53.80/mo
-    (500_000,   5_502.00),   # +$384.30/mo + $74.20/mo
-    (float("inf"), 6_003.60),  # +$419.30/mo + $81.00/mo
+    (112_000,       0.0),
+    (141_000,   1_189.20),   # Part B +$83.70/mo + Part D +$15.40/mo
+    (177_000,   2_989.20),   # +$209.40/mo + $39.70/mo
+    (212_000,   4_788.00),   # +$335.00/mo + $64.00/mo
+    (500_000,   6_586.80),   # +$460.60/mo + $88.30/mo
+    (float("inf"), 7_186.80),  # +$502.40/mo + $96.40/mo
 ]
 
-# MFJ thresholds are exactly double the single thresholds (same surcharges).
+# MFJ thresholds are double the single ones, except the top one (same surcharges).
 _IRMAA_SURCHARGE_MFJ: list[tuple[float, float]] = [
-    (bound * 2 if bound != float("inf") else bound, surcharge)
+    (750_000 if bound == 500_000 else bound * 2, surcharge)
     for bound, surcharge in _IRMAA_SURCHARGE_SINGLE
 ]
 

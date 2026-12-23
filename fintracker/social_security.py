@@ -19,9 +19,10 @@ FULL_RETIREMENT_AGE = 67          # for anyone born 1960 or later
 CREDITS_TO_QUALIFY = 40           # ~10 years of covered work
 _MAX_YEARS = 35                   # AIME averages your top-35 earning years
 
-# Monthly PIA bend points (same tax year as SS_WAGE_BASE): 90% / 32% / 15%.
+# Monthly PIA bend points: 90% / 32% / 15%. They follow the same wage index as the
+# wage base, so 2026's are scaled by its change since.
 _PIA_BRACKETS: list[tuple[float, float]] = [
-    (1_174.0, 0.90), (7_078.0, 0.32), (float("inf"), 0.15),
+    (1_286 * SS_WAGE_BASE / 184_500, 0.90), (7_749 * SS_WAGE_BASE / 184_500, 0.32), (float("inf"), 0.15),
 ]
 
 

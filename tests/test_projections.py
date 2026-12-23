@@ -2,6 +2,7 @@
 Tests for ProjectionEngine (deterministic and Monte Carlo).
 """
 import pytest
+from fintracker.constants import HSA_LIMIT_SINGLE
 from fintracker.models import (
     FilingStatus, State,
     IncomeProfile, HousingProfile, LifestyleProfile,
@@ -475,9 +476,9 @@ class TestHSAFamilyTier:
             projection_years=3,
         )
         snaps = ProjectionEngine(plan).run_deterministic()
-        # Before marriage: capped at single limit ($4,150)
+        # Before marriage: capped at single limit
         for s in snaps:
-            assert s.annual_hsa_contributions <= 4_150 + 1  # +1 for float tolerance
+            assert s.annual_hsa_contributions == HSA_LIMIT_SINGLE
 
     def test_hsa_upgrades_to_family_limit_on_marriage(self):
         plan = FinancialPlan(
@@ -497,7 +498,7 @@ class TestHSAFamilyTier:
             projection_years=3,
         )
         snaps = ProjectionEngine(plan).run_deterministic()
-        assert snaps[0].annual_hsa_contributions <= 4_150 + 1   # single cap
+        assert snaps[0].annual_hsa_contributions == HSA_LIMIT_SINGLE   # single cap
         assert snaps[1].annual_hsa_contributions == pytest.approx(8_300, abs=1)  # family cap
 
 class TestPerYearTaxBreakdown:

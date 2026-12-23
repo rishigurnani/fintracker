@@ -6,13 +6,16 @@ Tests for the five new feature groups:
   4. College costs (529 drawdown, AOTC, wedding fund)
   5. Parent care costs
 """
+from datetime import date
+
 import pytest
+from fintracker.constants import ROTH_IRA_LIMIT
 from fintracker.models import (
     BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile,
     EmployerMatch, KidCarProfile, MatchTier, CollegeProfile,
     FilingStatus, FinancialPlan, HousingProfile,
     IncomeProfile, InvestmentProfile, LifestyleProfile, RetirementProfile,
-    State, StrategyToggles, TimelineEvent, RothContributionPhase
+    State, StrategyToggles, TimelineEvent
 )
 from fintracker.projections import ProjectionEngine
 from tests.builders import make_plan, investments, zero_lifestyle, renting_housing
@@ -589,7 +592,7 @@ class TestCollegeCosts:
 
 
     def test_529_uses_early_rate_before_switch(self):
-        """Before glide_path_years, 529 grows at early_529_return not late_529_return."""
+        """Before the switch, 529 grows at early_529_return not late_529_return."""
         def make(early, late):
             return FinancialPlan(
                 income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
@@ -616,7 +619,7 @@ class TestCollegeCosts:
         assert abs(s_glide[4].college_529_balance - s_flat8[4].college_529_balance) < 1.0,             f"Yr5 pre-switch: glide {s_glide[4].college_529_balance:.0f} != flat8 {s_flat8[4].college_529_balance:.0f}"
 
     def test_529_uses_late_rate_after_switch(self):
-        """After glide_path_years, 529 growth rate matches late_529_return."""
+        """After the switch, 529 growth rate matches late_529_return."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
             housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
@@ -1651,6 +1654,7 @@ class TestExportFidelity:
                 ),
             ),
             projection_years=36,
+            birthday=date(date.today().year - 29, 6, 15),   # matches current_age=29
         )
 
     def _sidebar_merge(self, loaded: FinancialPlan, sidebar_income=None,
@@ -1701,17 +1705,9 @@ class TestExportFidelity:
             maximize_hsa=loaded.strategies.maximize_hsa,
         )
 
-        return FinancialPlan(
-            income=income,
-            housing=housing,
-            lifestyle=lifestyle,
-            investments=investments,
-            strategies=strategies,
-            timeline_events=loaded.timeline_events,
-            projection_years=loaded.projection_years,
-            retirement=loaded.retirement,
-            college=loaded.college,
-            car=loaded.car,
+        return dataclasses.replace(
+            loaded, income=income, housing=housing, lifestyle=lifestyle,
+            investments=investments, strategies=strategies,
         )
 
     def _assert_plans_equal(self, original: FinancialPlan, exported: FinancialPlan,
@@ -2443,7 +2439,7 @@ class TestOwnershipPct:
             equity_multiple=3.0, ownership_pct=ownership_pct,
         )
         return make_plan(
-            income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
+            income=IncomeProfile(250_000, FilingStatus.SINGLE, State.TEXAS),   # above the SS wage base
             investments=investments(current_liquid_cash=200_000),
             business=biz, projection_years=5,
         )
@@ -2869,22 +2865,22 @@ class TestBackdoorRoth:
 
     # ── IRS contribution limits ──────────────────────────────────────────────
 
-    def test_single_capped_at_7k(self):
-        """Single filer: contribution capped at $7,000 even if stated higher."""
+    def test_single_capped_at_limit(self):
+        """Single filer: contribution capped at the IRS limit even if stated higher."""
         snaps = self._project(self._base(roth_contrib=20_000))
-        assert snaps[0].annual_roth_contribution <= 7_000 + 1
+        assert snaps[0].annual_roth_contribution == ROTH_IRA_LIMIT
 
-    def test_married_limit_is_14k(self):
-        """Married filing jointly: each spouse can contribute → $14,000 limit."""
+    def test_married_limit_is_doubled(self):
+        """Married filing jointly: each spouse can contribute, so $14,000 is allowed."""
         plan = self._base(roth_contrib=14_000, filing=FilingStatus.MARRIED_FILING_JOINTLY)
         snaps = self._project(plan)
         assert abs(snaps[0].roth_ira_balance - 14_000) < 1
 
-    def test_married_overcap_capped_at_14k(self):
-        """Married: contribution above $14k is capped."""
+    def test_married_overcap_is_capped(self):
+        """Married: contribution above twice the limit is capped."""
         plan = self._base(roth_contrib=30_000, filing=FilingStatus.MARRIED_FILING_JOINTLY)
         snaps = self._project(plan)
-        assert snaps[0].annual_roth_contribution <= 14_000 + 1
+        assert snaps[0].annual_roth_contribution == 2 * ROTH_IRA_LIMIT
 
     # ── Deficit waterfall ────────────────────────────────────────────────────
 
@@ -3090,26 +3086,22 @@ class TestBackdoorRoth:
         assert plan2.investments.current_roth_ira_balance == 0.0
 
 
-class TestRothContributionSchedule:
-    """
-    Tests for RothContributionPhase / roth_contribution_schedule.
-
-    When roth_contribution_schedule is set on InvestmentProfile, it overrides
-    annual_roth_ira_contribution year-by-year. Years not covered by any phase
-    contribute $0. Flat annual_roth_ira_contribution is the fallback when no
-    schedule is provided (backward compatible).
+class TestRothContributionEvents:
+    """Roth contributions that start, stop and change through timeline events.
 
     The 5-year vesting queue interacts correctly with gaps — a year with $0
     contribution pushes a zero onto the queue, so gaps don't cause early vesting.
     """
 
-    def _base(self, schedule=None, flat=7_000):
+    def _base(self, amounts=(), flat=0):
+        """``amounts``: (year, annual Roth contribution from then on)."""
         return make_plan(
+            timeline_events=[TimelineEvent(year, "Roth", amounts={"annual_roth_ira_contribution": amount})
+                             for year, amount in amounts],
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
             investments=investments(
                 current_liquid_cash=200_000,
                 annual_roth_ira_contribution=float(flat),
-                roth_contribution_schedule=schedule,
             ),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False,
                                        use_backdoor_roth=True),
@@ -3117,20 +3109,20 @@ class TestRothContributionSchedule:
         )
 
     def test_flat_fallback_works(self):
-        """Without a schedule, flat annual_roth_ira_contribution applies every year."""
-        snaps = ProjectionEngine(self._base()).run_deterministic()
+        """Without events, flat annual_roth_ira_contribution applies every year."""
+        snaps = ProjectionEngine(self._base(flat=7_000)).run_deterministic()
         for s in snaps:
             assert abs(s.annual_roth_contribution - 7_000) < 1
 
-    def test_schedule_overrides_flat(self):
-        """When a schedule is set, flat amount is ignored."""
-        sched = [RothContributionPhase(year_start=1, year_end=12, annual_amount=5_000)]
-        snaps = ProjectionEngine(self._base(schedule=sched, flat=7_000)).run_deterministic()
+    def test_event_overrides_flat(self):
+        """An event replaces the flat amount from its year on."""
+        sched = [(1, 5_000)]
+        snaps = ProjectionEngine(self._base(sched, flat=7_000)).run_deterministic()
         assert abs(snaps[0].annual_roth_contribution - 5_000) < 1
 
     def test_zero_outside_phase(self):
         """Years outside all phases contribute $0."""
-        sched = [RothContributionPhase(year_start=6, year_end=9, annual_amount=7_000)]
+        sched = [(6, 7_000), (10, 0)]
         snaps = ProjectionEngine(self._base(sched)).run_deterministic()
         for s in snaps[:5]:   # yrs 1-5
             assert s.annual_roth_contribution == 0.0
@@ -3139,17 +3131,14 @@ class TestRothContributionSchedule:
 
     def test_amount_within_phase(self):
         """Years inside the phase contribute the specified amount."""
-        sched = [RothContributionPhase(year_start=6, year_end=9, annual_amount=7_000)]
+        sched = [(6, 7_000), (10, 0)]
         snaps = ProjectionEngine(self._base(sched)).run_deterministic()
         for s in snaps[5:9]:   # yrs 6-9
             assert abs(s.annual_roth_contribution - 7_000) < 1
 
     def test_multi_phase_different_amounts(self):
         """Multiple phases with different amounts and a gap between them."""
-        sched = [
-            RothContributionPhase(year_start=1, year_end=3, annual_amount=7_000),
-            RothContributionPhase(year_start=6, year_end=9, annual_amount=5_000),
-        ]
+        sched = [(1, 7_000), (4, 0), (6, 5_000), (10, 0)]
         snaps = ProjectionEngine(self._base(sched)).run_deterministic()
         assert abs(snaps[0].annual_roth_contribution - 7_000) < 1   # yr1
         assert snaps[3].annual_roth_contribution == 0.0              # yr4 (gap)
@@ -3160,36 +3149,34 @@ class TestRothContributionSchedule:
     def test_vesting_gap_means_no_vesting(self):
         """With contributions only in yrs 6-9, nothing vests in yrs 1-10
         (no contribution was made 5 years prior to yrs 6-10)."""
-        sched = [RothContributionPhase(year_start=6, year_end=9, annual_amount=7_000)]
+        sched = [(6, 7_000), (10, 0)]
         snaps = ProjectionEngine(self._base(sched)).run_deterministic()
         for s in snaps[:10]:
             assert s.roth_vested_basis == 0.0
 
     def test_irs_limit_still_enforced_in_phases(self):
         """Phase amount above IRS limit is capped."""
-        sched = [RothContributionPhase(year_start=1, year_end=12, annual_amount=20_000)]
+        sched = [(1, 20_000)]
         snaps = ProjectionEngine(self._base(sched)).run_deterministic()
-        assert snaps[0].annual_roth_contribution <= 7_000 + 1
+        assert snaps[0].annual_roth_contribution == ROTH_IRA_LIMIT
 
     def test_nw_integrity_with_phase_schedule(self):
         """Net worth integrity holds every year with a phase schedule."""
-        sched = [RothContributionPhase(year_start=6, year_end=9, annual_amount=7_000)]
+        sched = [(6, 7_000), (10, 0)]
         for s in ProjectionEngine(self._base(sched)).run_deterministic():
             c = (s.retirement_balance + s.hsa_balance + s.roth_ira_balance
                  + s.brokerage_balance + s.home_equity + s.uninvested_cash
                  + s.cash_buffer + s.business_equity)
             assert abs(c - s.net_worth) < 1.0, f"Yr{s.year}"
 
-    def test_config_roundtrip_preserves_phases(self):
+    def test_config_roundtrip_preserves_event_amounts(self):
         from fintracker.config import _plan_to_dict, _dict_to_plan
-        sched = [RothContributionPhase(year_start=6, year_end=9, annual_amount=7_000)]
-        plan2 = _dict_to_plan(_plan_to_dict(self._base(sched)))
-        s2 = plan2.investments.roth_contribution_schedule
-        assert s2 is not None and len(s2) == 1
-        assert s2[0].year_start == 6 and s2[0].year_end == 9
-        assert s2[0].annual_amount == 7_000
+        plan = self._base([(6, 7_000), (10, 0)])
+        dumped = _plan_to_dict(plan)
+        assert dumped["timeline_events"][0]["annual_roth_ira_contribution"] == 7_000   # flat YAML key
+        assert _dict_to_plan(dumped).timeline_events == plan.timeline_events
 
-    def test_config_roundtrip_none_stays_none(self):
-        from fintracker.config import _plan_to_dict, _dict_to_plan
-        plan2 = _dict_to_plan(_plan_to_dict(self._base()))
-        assert plan2.investments.roth_contribution_schedule is None
+    def test_old_schedule_is_rejected_not_ignored(self):
+        from fintracker.config import _dict_to_plan
+        with pytest.raises(ValueError, match="annual_roth_ira_contribution"):
+            _dict_to_plan({"investments": {"roth_contribution_schedule": [{"year_start": 1}]}})

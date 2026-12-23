@@ -2,7 +2,7 @@
 Tax calculation engine.
 
 Covers:
-  - 2024/2025 Federal income tax (progressive brackets)
+  - Federal income tax (progressive brackets)
   - Standard vs itemized deduction (mortgage interest + SALT, capped) — max of the two
   - FICA (Social Security + Medicare, including Additional Medicare Tax)
   - Net Investment Income Tax (3.8% NIIT) — see net_investment_income_tax()
@@ -18,15 +18,14 @@ Known omissions (intentionally not modeled):
     in projections._business, but those employer-level caps need inputs the model
     doesn't collect).
 
-All bracket amounts are for the *tax year* embedded in each bracket table.
-Brackets should be updated annually; the year is noted in each table name.
+All federal amounts are for ``constants.TAX_YEAR``. Update them annually.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from fintracker.finance_math import progressive_tax, marginal_rate_at
 from fintracker.constants import (
-    SS_WAGE_BASE, SALT_DEDUCTION_CAP,
+    SS_WAGE_BASE, TAX_YEAR, salt_deduction_cap,
     NIIT_RATE, NIIT_THRESHOLD_SINGLE, NIIT_THRESHOLD_MFJ,
 )
 from fintracker.models import (
@@ -36,58 +35,57 @@ from fintracker.models import (
 
 
 # ---------------------------------------------------------------------------
-# Federal bracket tables — 2024 tax year
+# Federal bracket tables
 # Format: list of (upper_bound, marginal_rate) tuples; last bound = infinity
 # ---------------------------------------------------------------------------
 
-_FEDERAL_BRACKETS_2024: dict[FilingStatus, list[tuple[float, float]]] = {
+_FEDERAL_BRACKETS: dict[FilingStatus, list[tuple[float, float]]] = {
     FilingStatus.SINGLE: [
-        (11_600,  0.10),
-        (47_150,  0.12),
-        (100_525, 0.22),
-        (191_950, 0.24),
-        (243_725, 0.32),
-        (609_350, 0.35),
+        (12_800,  0.10),
+        (52_025,  0.12),
+        (109_125, 0.22),
+        (208_325, 0.24),
+        (264_550, 0.32),
+        (661_375, 0.35),
         (float("inf"), 0.37),
     ],
     FilingStatus.MARRIED_FILING_JOINTLY: [
-        (23_200,  0.10),
-        (94_300,  0.12),
-        (201_050, 0.22),
-        (383_900, 0.24),
-        (487_450, 0.32),
-        (731_200, 0.35),
+        (25_600,  0.10),
+        (104_050, 0.12),
+        (218_250, 0.22),
+        (416_650, 0.24),
+        (529_100, 0.32),
+        (793_650, 0.35),
         (float("inf"), 0.37),
     ],
     FilingStatus.HEAD_OF_HOUSEHOLD: [
-        (16_550,  0.10),
-        (63_100,  0.12),
-        (100_500, 0.22),
-        (191_950, 0.24),
-        (243_700, 0.32),
-        (609_350, 0.35),
+        (18_250,  0.10),
+        (69_650,  0.12),
+        (109_100, 0.22),
+        (208_300, 0.24),
+        (264_550, 0.32),
+        (661_350, 0.35),
         (float("inf"), 0.37),
     ],
 }
 
-_STANDARD_DEDUCTIONS_2024: dict[FilingStatus, float] = {
-    FilingStatus.SINGLE: 14_600,
-    FilingStatus.MARRIED_FILING_JOINTLY: 29_200,
-    FilingStatus.HEAD_OF_HOUSEHOLD: 21_900,
+_STANDARD_DEDUCTIONS: dict[FilingStatus, float] = {
+    FilingStatus.SINGLE: 16_600,
+    FilingStatus.MARRIED_FILING_JOINTLY: 33_200,
+    FilingStatus.HEAD_OF_HOUSEHOLD: 24_925,
 }
 
-# Long-term capital-gains bracket breakpoints (2024): (top of 0% band, top of 15%
+# Long-term capital-gains bracket breakpoints: (top of 0% band, top of 15%
 # band). Above the second figure the 20% rate applies. These are taxable-income
 # thresholds — a long-term gain is taxed by where it *stacks on top of* ordinary
 # taxable income. Like the ordinary brackets they are inflation-indexed each year.
-_LTCG_BREAKPOINTS_2024: dict[FilingStatus, tuple[float, float]] = {
-    FilingStatus.SINGLE: (47_025, 518_900),
-    FilingStatus.MARRIED_FILING_JOINTLY: (94_050, 583_750),
-    FilingStatus.HEAD_OF_HOUSEHOLD: (63_000, 551_350),
+_LTCG_BREAKPOINTS: dict[FilingStatus, tuple[float, float]] = {
+    FilingStatus.SINGLE: (51_050, 563_200),
+    FilingStatus.MARRIED_FILING_JOINTLY: (102_100, 633_600),
+    FilingStatus.HEAD_OF_HOUSEHOLD: (68_350, 598_400),
 }
 
-# FICA constants (2024)
-_SS_WAGE_BASE_2024 = SS_WAGE_BASE   # single source of truth in constants.py
+# FICA constants
 _SS_RATE = 0.062
 _MEDICARE_RATE = 0.0145
 _ADDITIONAL_MEDICARE_RATE = 0.009
@@ -111,17 +109,21 @@ class _StateTaxConfig:
     allows_529_deduction: bool = False
     # GA-style: per-beneficiary 529 deduction cap
     per_beneficiary_529_deduction: float = 0.0
+    # Expected yearly cut to every rate after 2026, down to lowest_rate
+    yearly_rate_cut: float = 0.0
+    lowest_rate: float = 0.0
 
 
 _STATE_TAX_CONFIGS: dict[State, _StateTaxConfig] = {
     State.GEORGIA: _StateTaxConfig(
-        # Flat 4.99% for 2026 (down from 5.19%). GA is on a scheduled decline of
-        # ~0.125pp/yr toward a 3.99% floor, contingent on state revenue targets;
-        # modelled here as a static current-year rate. Verify against the GA DOR.
+        # Flat 4.99% for 2026 (down from 5.19%), scheduled to fall 0.125pp/yr to 3.99%
+        # if the state meets revenue targets. Assumes half that pace, as some years may miss.
         name="Georgia",
         brackets=[(float("inf"), 0.0499)],  # Flat 4.99% (2026)
-        standard_deduction_single=15_000,
-        standard_deduction_mfj=30_000,
+        yearly_rate_cut=0.000625,
+        lowest_rate=0.0399,
+        standard_deduction_single=15_375,
+        standard_deduction_mfj=30_750,
         allows_529_deduction=True,
         per_beneficiary_529_deduction=8_000,  # $4k single / $8k MFJ (as of 2024)
     ),
@@ -266,7 +268,7 @@ _apply_brackets = progressive_tax
 def _scale_brackets(brackets: list[tuple[float, float]], factor: float) -> list[tuple[float, float]]:
     """Inflation-index bracket bounds by ``factor`` (rates unchanged; inf stays inf).
 
-    Real IRS/state brackets re-index to inflation each year; scaling the 2024
+    Real IRS/state brackets re-index to inflation each year; scaling the table
     bounds by the projection year's cumulative inflation keeps a taxpayer in the
     same *real* bracket instead of creeping into higher nominal ones.
     """
@@ -275,32 +277,38 @@ def _scale_brackets(brackets: list[tuple[float, float]], factor: float) -> list[
     return [(bound * factor, rate) for bound, rate in brackets]
 
 
+def _state_brackets(config: _StateTaxConfig, tax_year: int) -> list[tuple[float, float]]:
+    """The state's brackets with the rate cuts expected by ``tax_year``."""
+    cut = config.yearly_rate_cut * max(0, tax_year - 2026)
+    return [(bound, max(config.lowest_rate, rate - cut)) for bound, rate in config.brackets]
+
+
 def _standard_deduction(filing_status: FilingStatus, inflation_factor: float = 1.0) -> float:
     """Inflation-indexed federal standard deduction for the filing status."""
-    return _STANDARD_DEDUCTIONS_2024.get(filing_status, 14_600) * inflation_factor
+    return _STANDARD_DEDUCTIONS.get(filing_status, 16_600) * inflation_factor
 
 
 def ordinary_bracket_top(rate: float, filing_status: FilingStatus, inflation_factor: float = 1.0) -> float:
     """Gross ordinary income where the ``rate`` federal bracket ends (bound + std deduction), indexed."""
-    brackets = _FEDERAL_BRACKETS_2024.get(filing_status, _FEDERAL_BRACKETS_2024[FilingStatus.SINGLE])
+    brackets = _FEDERAL_BRACKETS.get(filing_status, _FEDERAL_BRACKETS[FilingStatus.SINGLE])
     top = next(bound for bound, r in brackets if r >= rate - 1e-9 or bound == float("inf"))
     return top * inflation_factor + _standard_deduction(filing_status, inflation_factor)
 
 
 def _federal_deduction(filing_status: FilingStatus, state_income_tax: float,
                        deductions: DeductionInputs | None,
-                       inflation_factor: float = 1.0) -> float:
+                       inflation_factor: float = 1.0, tax_year: int = TAX_YEAR) -> float:
     """The deduction a taxpayer actually takes: max(standard, itemized).
 
     Itemized = deductible mortgage interest + SALT, where SALT is state/local income
-    tax plus property tax capped at the (non-indexed, nominal) $10k limit. With no
+    tax plus property tax, up to that year's cap. With no
     itemizable deductions supplied this is just the standard deduction — unchanged
     from the standard-only model.
     """
     std = _standard_deduction(filing_status, inflation_factor)
     if deductions is None:
         return std
-    salt = min(SALT_DEDUCTION_CAP, state_income_tax + deductions.property_tax)
+    salt = min(salt_deduction_cap(tax_year), state_income_tax + deductions.property_tax)
     itemized = deductions.mortgage_interest + salt
     return max(std, itemized)
 
@@ -329,7 +337,7 @@ def _federal_income_tax(gross: float, filing_status: FilingStatus,
     """
     fed_taxable = _federal_taxable_income(gross, filing_status, k401_deduction,
                                           hsa_deduction, inflation_factor, deduction)
-    brackets = _FEDERAL_BRACKETS_2024.get(filing_status, _FEDERAL_BRACKETS_2024[FilingStatus.SINGLE])
+    brackets = _FEDERAL_BRACKETS.get(filing_status, _FEDERAL_BRACKETS[FilingStatus.SINGLE])
     return _apply_brackets(fed_taxable, _scale_brackets(brackets, inflation_factor))
 
 
@@ -344,8 +352,8 @@ def _federal_ltcg_tax(gain: float, ordinary_taxable_income: float,
     """
     if gain <= 0:
         return 0.0
-    zero_top, fifteen_top = _LTCG_BREAKPOINTS_2024.get(
-        filing_status, _LTCG_BREAKPOINTS_2024[FilingStatus.SINGLE])
+    zero_top, fifteen_top = _LTCG_BREAKPOINTS.get(
+        filing_status, _LTCG_BREAKPOINTS[FilingStatus.SINGLE])
     t0 = zero_top * inflation_factor
     t1 = fifteen_top * inflation_factor
     lo = max(0.0, ordinary_taxable_income)
@@ -364,7 +372,7 @@ def _fica_taxes(gross: float, hsa_deduction: float,
     reality); the Additional Medicare Tax threshold is NOT — it is fixed by
     statute and does not index.
     """
-    ss_base = min(gross - hsa_deduction, _SS_WAGE_BASE_2024 * inflation_factor)
+    ss_base = min(gross - hsa_deduction, SS_WAGE_BASE * inflation_factor)
     ss_tax = max(0.0, ss_base) * _SS_RATE
 
     medicare_base = max(0.0, gross - hsa_deduction)
@@ -382,7 +390,8 @@ def _fica_taxes(gross: float, hsa_deduction: float,
 def _state_income_tax(income: IncomeProfile, filing_status: FilingStatus, gross: float,
                       k401_deduction: float, hsa_deduction: float,
                       strategies: StrategyToggles, investments: InvestmentProfile,
-                      num_children: int, inflation_factor: float = 1.0) -> tuple[float, float]:
+                      num_children: int, inflation_factor: float = 1.0,
+                      tax_year: int = TAX_YEAR) -> tuple[float, float]:
     """State income tax and the state 529 deduction applied: (state_tax, state_529_deduction).
 
     State brackets and standard deduction are inflation-indexed by inflation_factor.
@@ -415,7 +424,7 @@ def _state_income_tax(income: IncomeProfile, filing_status: FilingStatus, gross:
         state_529_deduction = 0.0
 
     state_taxable = max(0.0, gross - state_401k - state_hsa - state_529_deduction - state_std)
-    return _apply_brackets(state_taxable, _scale_brackets(config.brackets, inflation_factor)), state_529_deduction
+    return _apply_brackets(state_taxable, _scale_brackets(_state_brackets(config, tax_year), inflation_factor)), state_529_deduction
 
 
 class TaxEngine:
@@ -437,6 +446,7 @@ class TaxEngine:
         gross_income_override: float | None = None,
         inflation_factor: float = 1.0,
         deductions: DeductionInputs | None = None,
+        tax_year: int = TAX_YEAR,
     ) -> TaxResult:
         """Calculate full annual tax liability.
 
@@ -455,6 +465,7 @@ class TaxEngine:
             deductions: Itemizable deductions (mortgage interest, property tax). When
                 supplied and larger than the standard deduction, the federal tax
                 itemizes; ``None`` (default) keeps the standard-deduction-only model.
+            tax_year: Calendar year, for rules set by date (SALT cap, state rate cuts).
         """
         filing_status = filing_status_override or income.filing_status
         gross = gross_income_override if gross_income_override is not None else income.total_gross_income
@@ -467,9 +478,9 @@ class TaxEngine:
         # deduction (state income tax + property tax, capped at the SALT limit).
         state_tax, state_529_deduction = _state_income_tax(
             income, filing_status, gross, k401_deduction, hsa_deduction,
-            strategies, investments, num_children, inflation_factor,
+            strategies, investments, num_children, inflation_factor, tax_year,
         )
-        fed_deduction = _federal_deduction(filing_status, state_tax, deductions, inflation_factor)
+        fed_deduction = _federal_deduction(filing_status, state_tax, deductions, inflation_factor, tax_year)
         federal_tax = _federal_income_tax(gross, filing_status, k401_deduction, hsa_deduction,
                                           inflation_factor, deduction=fed_deduction)
         ss_tax, medicare_tax, add_medicare_tax = _fica_taxes(gross, hsa_deduction, filing_status,
@@ -497,6 +508,7 @@ class TaxEngine:
         gross_income_override: float | None = None,
         inflation_factor: float = 1.0,
         deductions: DeductionInputs | None = None,
+        tax_year: int = TAX_YEAR,
     ) -> float:
         """Long-term capital-gains tax on ``gain``.
 
@@ -520,15 +532,15 @@ class TaxEngine:
         # feeds the SALT slice of the federal itemized deduction used for stacking.
         state_base, _ = _state_income_tax(income, filing_status, gross, k401_deduction,
                                           hsa_deduction, strategies, investments,
-                                          num_children, inflation_factor)
-        fed_deduction = _federal_deduction(filing_status, state_base, deductions, inflation_factor)
+                                          num_children, inflation_factor, tax_year)
+        fed_deduction = _federal_deduction(filing_status, state_base, deductions, inflation_factor, tax_year)
         fed_ordinary = _federal_taxable_income(gross, filing_status, k401_deduction,
                                                hsa_deduction, inflation_factor,
                                                deduction=fed_deduction)
         federal = _federal_ltcg_tax(gain, fed_ordinary, filing_status, inflation_factor)
         state_with_gain, _ = _state_income_tax(income, filing_status, gross + gain, k401_deduction,
                                                hsa_deduction, strategies, investments,
-                                               num_children, inflation_factor)
+                                               num_children, inflation_factor, tax_year)
         state = max(0.0, state_with_gain - state_base)
         return federal + state
 
@@ -564,10 +576,10 @@ class TaxEngine:
         filing_status = filing_status_override or income.filing_status
         hsa_deduction = investments.annual_hsa_contribution if strategies.maximize_hsa else 0.0
         k401_deduction = investments.annual_401k_contribution if strategies.maximize_401k else 0.0
-        std_deduction = _STANDARD_DEDUCTIONS_2024.get(filing_status, 14_600)
+        std_deduction = _STANDARD_DEDUCTIONS.get(filing_status, 16_600)
         fed_taxable = max(0.0, gross - k401_deduction - hsa_deduction - std_deduction)
 
-        brackets = _FEDERAL_BRACKETS_2024.get(filing_status, _FEDERAL_BRACKETS_2024[FilingStatus.SINGLE])
+        brackets = _FEDERAL_BRACKETS.get(filing_status, _FEDERAL_BRACKETS[FilingStatus.SINGLE])
         fed_marginal = marginal_rate_at(fed_taxable, brackets)
 
         state = income.state

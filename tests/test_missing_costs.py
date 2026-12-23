@@ -153,14 +153,14 @@ class TestSelfLongTermCare:
 
 class TestCarOperatingCosts:
 
-    def _plan(self, num_cars=1, first_purchase_years=None, **op_kw):
+    def _plan(self, num_cars=1, next_purchase_years=None, **op_kw):
         car_kw = dict(car_price=25_000, down_payment=5_000, loan_rate=0.05,
                       loan_term_years=5, replace_every_years=20, num_cars=num_cars,
                       annual_insurance_per_car=1_500, annual_maintenance_per_car=1_000,
                       annual_fuel_per_car=2_000, annual_registration_per_car=200)
         car_kw.update(op_kw)
-        if first_purchase_years is not None:
-            car_kw["first_purchase_years"] = first_purchase_years
+        if next_purchase_years is not None:
+            car_kw["next_purchase_years"] = next_purchase_years
         return make_plan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
             lifestyle=zero_lifestyle(),
@@ -178,12 +178,11 @@ class TestCarOperatingCosts:
         two = _project(self._plan(num_cars=2))[0]
         assert two.annual_car_operating_cost == pytest.approx(2 * one.annual_car_operating_cost)
 
-    def test_not_charged_before_first_purchase(self):
-        # Car first bought in year 3 → no operating cost in years 1-2.
-        snaps = _project(self._plan(first_purchase_years=[3]))
-        assert snaps[0].annual_car_operating_cost == 0.0
-        assert snaps[1].annual_car_operating_cost == 0.0
-        assert snaps[2].annual_car_operating_cost == pytest.approx(4_700)
+    def test_owned_car_costs_only_upkeep_until_its_next_purchase(self):
+        snaps = _project(self._plan(next_purchase_years=[3]))
+        assert [s.annual_car_operating_cost for s in snaps] == pytest.approx([4_700] * 5)
+        assert [s.annual_car_payment > 0 for s in snaps] == [False, False, True, True, True]
+        assert [s.car_purchase_cost for s in snaps] == [0, 0, 5_000, 0, 0]
 
     def test_operating_cost_inflates(self):
         plan = self._plan()
@@ -250,19 +249,23 @@ class TestMedicareAndIrmaa:
 
     def test_irmaa_tiers_single(self):
         assert irmaa_annual_surcharge(100_000, is_married=False) == 0.0
-        assert irmaa_annual_surcharge(120_000, is_married=False) == pytest.approx(994.80)
-        assert irmaa_annual_surcharge(600_000, is_married=False) == pytest.approx(6_003.60)
+        assert irmaa_annual_surcharge(120_000, is_married=False) == pytest.approx(1_189.20)
+        assert irmaa_annual_surcharge(600_000, is_married=False) == pytest.approx(7_186.80)
 
     def test_irmaa_thresholds_double_for_married(self):
-        # $180k: over the single first threshold ($103k) but under the MFJ one ($206k).
+        # $180k: over the single first threshold ($112k) but under the MFJ one ($224k).
         assert irmaa_annual_surcharge(180_000, is_married=False) > 0.0
         assert irmaa_annual_surcharge(180_000, is_married=True) == 0.0
+
+    def test_irmaa_top_tier_for_married_starts_at_750k(self):
+        assert irmaa_annual_surcharge(740_000, is_married=True) == pytest.approx(6_586.80)
+        assert irmaa_annual_surcharge(760_000, is_married=True) == pytest.approx(7_186.80)
 
     def test_irmaa_thresholds_inflation_indexed(self):
         # A MAGI just over the nominal first bound falls back to $0 once the bound
         # is inflated above it.
-        assert irmaa_annual_surcharge(110_000, is_married=False) > 0.0
-        assert irmaa_annual_surcharge(110_000, is_married=False, inflation_factor=1.5) == 0.0
+        assert irmaa_annual_surcharge(120_000, is_married=False) > 0.0
+        assert irmaa_annual_surcharge(120_000, is_married=False, inflation_factor=1.5) == 0.0
 
 
 # ══════════════════════════════════════════════════════════════════════════════

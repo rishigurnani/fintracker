@@ -6,6 +6,8 @@ nominal salary growth is capped at inflation minus ``salary_real_decline_rate``
 and is never lifted above the underlying rate.  Age comes from the
 RetirementProfile; without one the salary grows unchanged.
 """
+from datetime import date
+
 import pytest
 
 from fintracker.models import (
@@ -82,6 +84,7 @@ class TestSalaryPlateau:
 
     def test_config_round_trip_preserves_plateau_fields(self, tmp_path):
         plan = _plan(peak=52, decline=0.015)
+        plan.birthday = date(1990, 1, 1)
         path = tmp_path / "plan.yaml"
         save_plan(plan, path)
         loaded = load_plan(path)

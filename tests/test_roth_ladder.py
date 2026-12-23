@@ -1,5 +1,6 @@
 """Roth ladder: 'fill_bracket' fills the chosen bracket from retirement until RMDs; 'pension' converts it in 5 slices."""
 import dataclasses
+from datetime import date
 
 import pytest
 
@@ -32,7 +33,7 @@ def test_pension_ladder_converts_rolled_pension_in_five_equal_slices():
 
 def test_ladder_settings_round_trip_through_config(tmp_path):
     plan = _plan(65, "pension")
-    plan = dataclasses.replace(plan, strategies=dataclasses.replace(plan.strategies, roth_ladder_top_rate=0.32))
+    plan = dataclasses.replace(plan, birthday=date(1960, 1, 1), strategies=dataclasses.replace(plan.strategies, roth_ladder_top_rate=0.32))
     save_plan(plan, tmp_path / "p.yaml")
     s = load_plan(tmp_path / "p.yaml").strategies
     assert (s.use_roth_ladder, s.roth_ladder_mode, s.roth_ladder_top_rate) == (True, "pension", 0.32)
