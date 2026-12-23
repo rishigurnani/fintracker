@@ -247,6 +247,7 @@ def _limits(y: _Year) -> Iterator[Decision]:
             ("pet_costs", "Pets", y.nominal(state.num_pets * lif.annual_pet_cost) * smile * has_pets, "year"),
             ("childcare", "Childcare", y.nominal(childcare), "month"),
             ("college", "College", snap.annual_college_cost, "year"),
+            ("medical", "Medical", snap.annual_medical_oop, "year"),
             ("parent_care", "Parent care", snap.annual_parent_care_cost, "year"),
             ("car_costs", "Car insurance, fuel and upkeep", snap.annual_car_operating_cost, "year")):
         if amount:

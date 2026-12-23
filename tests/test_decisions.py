@@ -60,6 +60,14 @@ def test_pets_must_be_gone_before_the_cutoff_year():
     assert "2028/pet_costs" in found and "2029/pet_costs" not in found
 
 
+def test_medical_limit_scales_with_healthcare_inflation_and_marriage():
+    plan = _plan(lifestyle=LifestyleProfile(annual_medical_oop=3_000, medical_auto_scale=True, medical_spouse_multiplier=1.8),
+                 investments=investments(annual_healthcare_inflation_rate=0.04))
+    found = _by_id(plan)
+    assert found["2026/medical"].title == "Medical: $3,000 a year"
+    assert found["2027/medical"].title == "Medical: $5,616 a year"      # 3,000 x 1.8 x 1.04
+
+
 def test_failsafe_shows_only_in_its_window():
     fs = Failsafe("trim", [FailsafeCondition("brokerage_balance", "below", 1_000, start_year=2, end_year=3)],
                   FailsafeAction(annual_vacation=500))
