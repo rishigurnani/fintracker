@@ -142,7 +142,8 @@ def test_past_pay_changes_and_stale_balances_are_reported():
 
 
 @pytest.mark.parametrize("k401, events, warns", [
-    (7_200, [], False), (7_100, [], True),
+    (7_200, [], False), (7_100, [], True), (0.06, [], False), (0.05, [], True),
+    (0.06, [TimelineEvent(1, "Raise", income_change=150_000)], False),       # a share rises with pay
     (7_200, [TimelineEvent(1, "Raise", income_change=150_000)], True),
     (3_000, [TimelineEvent(1, "Raise 401k", amounts={"annual_401k_contribution": 9_000.0})], False),
     (7_200, [TimelineEvent(2, "Later", amounts={"annual_401k_contribution": 0.0})], False),

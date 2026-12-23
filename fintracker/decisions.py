@@ -83,6 +83,10 @@ def _day(year: int, month: int, day: int) -> date:
 # One-time decisions
 # ---------------------------------------------------------------------------
 
+def _setting(name: str, v: float) -> str:
+    return f"{v * 100:.4g}% of pay" if "401k" in name and 0 < v <= 1 else _usd(v)
+
+
 def _event_detail(ev: TimelineEvent, y: _Year) -> str:
     parts = []
     if ev.buy_home:
@@ -95,7 +99,7 @@ def _event_detail(ev: TimelineEvent, y: _Year) -> str:
     parts += _filled((("Your pay: {} a year", ev.income_change), ("Partner's pay: {} a year", ev.partner_income_change),
                       ("Spend at most {}", ev.extra_one_time_expense or None),
                       ("Bring in {}", ev.extra_one_time_income or None)))
-    parts += [f"Set {name.replace('_', ' ')} to {_usd(v)}" for name, v in ev.amounts.items()]
+    parts += [f"Set {name.replace('_', ' ')} to {_setting(name, v)}" for name, v in ev.amounts.items()]
     return ". ".join(parts)
 
 

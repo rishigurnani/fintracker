@@ -38,6 +38,10 @@ def limit_401k(age: int | None, factor: float = 1.0) -> float:
     """
     return factor * (LIMIT_401K_CATCHUP if age is None or age >= 50 else LIMIT_401K)
 
+def dollars_401k(setting: float, pay: float) -> float:
+    """A 401k setting in dollars: up to 1 it is a share of pay (0.06 = 6%), above that it is dollars."""
+    return setting * pay if setting <= 1 else setting
+
 # --- Primary-residence capital-gains exclusion (IRC §121) ---
 # Gain on the sale of a primary residence is excluded up to these amounts.
 # NOT inflation-indexed in law (fixed since 1997), so they stay nominal — their

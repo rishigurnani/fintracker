@@ -11,7 +11,7 @@ import pytest
 
 from fintracker.constants import LIMIT_401K, LIMIT_401K_CATCHUP, limit_401k
 from fintracker.models import (
-    FilingStatus, State, IncomeProfile, RetirementProfile, StrategyToggles,
+    FilingStatus, State, IncomeProfile, RetirementProfile, StrategyToggles, TimelineEvent,
 )
 from fintracker.projections import ProjectionEngine
 from tests.builders import make_plan, investments
@@ -123,3 +123,24 @@ class TestAgeAware401kInProjection:
         )
         # Only the partner contributes; total retirement contribution == base cap.
         assert all(c == pytest.approx(LIMIT_401K, abs=1) for c in _contribs(plan))
+
+    def test_share_of_pay_rises_with_pay_up_to_the_limit_and_events_can_switch(self):
+        """Up to 1 is a share of each person's own pay; an event can change it or go back to dollars."""
+        plan = make_plan(
+            income=IncomeProfile(100_000, FilingStatus.MARRIED_FILING_JOINTLY,
+                                 State.TEXAS, spouse_gross_annual_income=50_000),
+            investments=investments(current_liquid_cash=500_000, annual_salary_growth_rate=0.10,
+                                    annual_401k_contribution=0.06, partner_annual_401k_contribution=0.10),
+            retirement=_retirement(35), projection_years=5,
+            timeline_events=[TimelineEvent(3, "Share", amounts={"annual_401k_contribution": 0.10}),
+                             TimelineEvent(4, "Fixed", amounts={"annual_401k_contribution": 5_000.0}),
+                             TimelineEvent(5, "All of it", amounts={"annual_401k_contribution": 1.0})])
+        engine = ProjectionEngine(plan)
+        for state, snap in engine.iter_years():
+            _, mine, partner, *_ = engine._contributions(state, snap.year)
+            pay = state.income_primary
+            expected = {1: 0.06 * pay, 2: 0.06 * pay, 3: 0.10 * pay, 4: 5_000, 5: LIMIT_401K * engine._tax_f(state)}
+            assert mine == pytest.approx(expected[snap.year])
+            assert partner == pytest.approx(0.10 * state.income_partner)
+            if snap.year == 2:
+                assert mine > 6_000      # pay grew, so the contribution did too

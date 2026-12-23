@@ -196,6 +196,27 @@ def test_dates_update_ages_and_blank_birthday_is_explained():
     assert not at.exception and "birthday" in at.error[0].value
 
 
+def test_401k_percentage_and_dollars_both_survive_the_sidebar():
+    from tests.builders import investments
+    saved = lambda at: at.session_state["loaded_plan"].investments.annual_401k_contribution
+    at = _open(_full_plan(investments=investments(annual_401k_contribution=0.0625)), "📊 Investments")
+    assert at.radio(key="w_k401_mode").value == "% of salary" and saved(at) == 0.0625
+    at.slider(key="w_k401_pct").set_value(40.0).run()
+    at.run()
+    assert saved(at) == 0.40                                   # kept even when the IRS limit applies
+    at.radio(key="w_k401_mode").set_value("$ amount").run()
+    at.number_input(key="w_k401_amt").set_value(9_000).run()
+    assert saved(at) == 9_000 and not at.exception
+    at = _open(at.session_state["loaded_plan"], "📊 Investments")
+    assert at.radio(key="w_k401_mode").value == "$ amount" and saved(at) == 9_000
+
+
+def test_partner_401k_is_kept_while_they_have_no_pay():
+    from tests.builders import investments
+    at = _open(_full_plan(investments=investments(partner_annual_401k_contribution=0.05)), "📊 Investments")
+    assert at.session_state["loaded_plan"].investments.partner_annual_401k_contribution == 0.05
+
+
 def test_event_picker_and_deadline_save():
     from datetime import date
     from fintracker.models import Deadline, TimelineEvent

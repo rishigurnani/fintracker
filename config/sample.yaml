@@ -84,7 +84,7 @@ investments:
 
   # 401k: stated amount is used as-is. maximize_401k controls tax deduction
   # treatment only — it does NOT override this amount to the IRS maximum.
-  annual_401k_contribution: 23000     # 2024 IRS employee limit
+  annual_401k_contribution: 23000     # dollars, or a share of pay that rises with it: 0.06 = 6%
   # min_401k_pct: 0.06              # warn when your 401k is below this share of your salary
   partner_annual_401k_contribution: 0 # partner has their own independent IRS limit
   annual_roth_ira_contribution: 0
@@ -274,7 +274,7 @@ timeline_events:
   # annual_529_, annual_roth_ira_contribution, monthly_other_recurring, annual_life_insurance_premium):
   # - year: 3
   #   description: "Raise 401k, travel more"
-  #   annual_401k_contribution: 14820   # actual dollars
+  #   annual_401k_contribution: 14820   # actual dollars, or 0.10 for 10% of pay
   #   annual_vacation: 12000            # costs_year prices, inflated yearly
 
   # Windfall or one-time expense:

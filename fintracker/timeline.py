@@ -12,7 +12,7 @@ from dataclasses import fields, is_dataclass, replace
 from datetime import date
 from typing import Optional
 
-from fintracker.constants import limit_401k, tax_index
+from fintracker.constants import dollars_401k, limit_401k, tax_index
 from fintracker.failsafes import _FS_RATIO_METRICS
 from fintracker.models import CarProfile, FailsafeCondition, FinancialPlan, InvestmentProfile, TimelineEvent
 
@@ -132,6 +132,7 @@ def _low_401k_notice(plan: FinancialPlan) -> list[str]:
         if ev.year <= 1:
             salary = salary if ev.income_change is None else ev.income_change
             k401 = ev.amounts.get("annual_401k_contribution", k401)
+    k401 = dollars_401k(k401, salary)
     age = plan.retirement.current_age if plan.retirement else None
     limit = limit_401k(age, tax_index(plan.reference_year, plan.investments.annual_inflation_rate))
     target = min(plan.investments.min_401k_pct * salary, limit)

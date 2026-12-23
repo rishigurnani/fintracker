@@ -34,7 +34,7 @@ from fintracker.constants import (
     ROTH_PHASEOUT_SINGLE, ROTH_PHASEOUT_MFJ, SS_WAGE_BASE,
     HOME_SALE_EXCLUSION_SINGLE, HOME_SALE_EXCLUSION_MFJ,
     EXCESS_BUSINESS_LOSS_LIMIT_SINGLE, EXCESS_BUSINESS_LOSS_LIMIT_MFJ,
-    RMD_START_AGE, RMD_DIVISORS, TAX_YEAR, irmaa_annual_surcharge, limit_401k, tax_index,
+    RMD_START_AGE, RMD_DIVISORS, TAX_YEAR, dollars_401k, irmaa_annual_surcharge, limit_401k, tax_index,
 )
 from fintracker.finance_math import linear_phaseout, monthly_amortized_payment
 from fintracker.models import (
@@ -1623,9 +1623,9 @@ class ProjectionEngine:
         # age this projection year.  Without a RetirementProfile the age is
         # unknown and limit_401k falls back to the catch-up ceiling.
         # Deferrals come out of a paycheck, so each person's pay is also a ceiling.
-        k401         = min(inv.annual_401k_contribution, limit_401k(self._age_in_year(year), tax_f),
-                           state.income_primary)
-        partner_k401 = min(inv.partner_annual_401k_contribution,
+        k401         = min(dollars_401k(inv.annual_401k_contribution, state.income_primary),
+                           limit_401k(self._age_in_year(year), tax_f), state.income_primary)
+        partner_k401 = min(dollars_401k(inv.partner_annual_401k_contribution, state.income_partner),
                            limit_401k(self._age_in_year(year, partner=True), tax_f), state.income_partner)
 
         # Employer match — free money, goes straight to retirement, no tax impact on employee

@@ -374,9 +374,9 @@ class InvestmentProfile:
     one_time_upcoming_expenses: float = 0.0   # deducted from liquid cash on day 1
 
     # Annual contributions (nominal dollars; honored exactly, capped at IRS limits)
-    annual_401k_contribution: float = 0.0
+    annual_401k_contribution: float = 0.0           # up to 1 = share of pay (0.06 = 6%), else dollars
     min_401k_pct: float = 0.0        # warn when your 401k falls below this share of salary (0 = off)
-    partner_annual_401k_contribution: float = 0.0   # independent IRS limit
+    partner_annual_401k_contribution: float = 0.0   # same units; independent IRS limit
     annual_roth_ira_contribution: float = 0.0
     annual_hsa_contribution: float = 0.0
     annual_529_contribution: float = 0.0             # per child

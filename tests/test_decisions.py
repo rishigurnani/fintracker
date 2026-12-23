@@ -38,6 +38,16 @@ def test_events_purchases_and_contributions_land_in_their_calendar_year():
     assert found["2026/401k"].deadline.date == date(2026, 12, 31)
 
 
+def test_401k_share_of_pay_shows_as_dollars_and_an_event_as_a_percentage():
+    plan = _plan(investments=investments(annual_401k_contribution=0.06), timeline_events=[
+        TimelineEvent(2, "Save more", amounts={"annual_401k_contribution": 0.075, "partner_annual_401k_contribution": 0.0})])
+    found = _by_id(plan)
+    assert found["2026/401k"].title == f"Contribute ${plan.income.gross_annual_income * 0.06:,.0f} to your 401(k)"
+    assert found["2026/401k"].detail.startswith("6.0% of your pay")
+    assert found["2027/Save more"].detail == (
+        "Set annual 401k contribution to 7.5% of pay. Set partner annual 401k contribution to $0")
+
+
 def test_retirement_rolls_the_pension_and_ends_401k_contributions():
     found = _by_id(_plan())
     assert {"2031/retire", "2031/pension_rollover", "2031/medicare", "2030/401k"} <= found.keys()

@@ -23,7 +23,7 @@ from fintracker.models import (
     Failsafe, FailsafeCondition, FailsafeAction,
     CollegeProfile, Deadline, KidCarProfile, RetirementProfile, EVENT_AMOUNTS,
 )
-from fintracker.constants import HSA_LIMIT_FAMILY, LIMIT_401K_CATCHUP, LIMIT_SOLO_401K, ROTH_IRA_LIMIT
+from fintracker.constants import HSA_LIMIT_FAMILY, LIMIT_401K_CATCHUP, LIMIT_SOLO_401K, ROTH_IRA_LIMIT, dollars_401k
 from fintracker.tax_engine import TaxEngine, state_display_name
 from fintracker.mortgage import MortgageCalculator
 from fintracker.strategies import StrategyEngine
@@ -222,8 +222,10 @@ def _spec_input(key: str, value, name: str, cast, default, *_):
         return None if shown is None else round(shown / 100, 8)
     if isinstance(cast(1), int):
         return st.number_input(label, min_value=0, step=1, key=_seed(key, value), **blank)
-    return st.number_input(label, min_value=0.0, step=1.0 if "month" in name else 100.0, format="%.0f",
-                           key=_seed(key, value), **blank)
+    if "annual_401k" in name:
+        label, blank = f"{label}  (up to 1 = share of pay: 0.06 is 6%)", {**blank, "format": "%.2f"}
+    return st.number_input(label, min_value=0.0, step=1.0 if "month" in name else 100.0, **{"format": "%.0f", **blank},
+                           key=_seed(key, value))
 
 
 def _spec_inputs(base, spec, skip=()) -> dict:
@@ -468,30 +470,30 @@ def _lifestyle_section(defaults) -> LifestyleProfile:
     return lifestyle
 
 
-def _pct_default(loaded_amount, salary) -> float:
-    """Default position for a '% of salary' slider from a loaded $ amount, else 6.0."""
-    if loaded_amount is None or salary <= 0:
-        return 6.0
-    return round(loaded_amount / salary * 100, 1)
+def _pct_default(setting, salary) -> float:
+    """Default position for a '% of salary' slider: the saved share, or the saved $ amount as one."""
+    share = setting if setting <= 1 or salary <= 0 else setting / salary
+    return round(min(share, 1.0) * 100, 2)
 
 
-def _k401_contribution_input(label, salary, default_amount, default_pct, key, limit=LIMIT_401K_CATCHUP) -> float:
-    """Render a `$ amount` / `% of salary` 401k input and return the annual dollars."""
+def _k401_contribution_input(label, salary, setting, key, limit=LIMIT_401K_CATCHUP) -> float:
+    """Render a `$ amount` / `% of salary` 401k input and return the setting (see dollars_401k)."""
     mode = st.sidebar.radio(
         f"{label} 401k input mode", ["$ amount", "% of salary"],
-        horizontal=True, label_visibility="collapsed", key=f"{key}_mode",
+        horizontal=True, label_visibility="collapsed",
+        key=_seed(f"w_{key}_mode", "% of salary" if 0 < setting <= 1 else "$ amount"),
     )
     if mode == "% of salary":
         pct = st.sidebar.slider(
-            f"{label} 401k (% of gross salary)", 0.0, 30.0, default_pct, 0.5,
-            help=f"Will be capped at the IRS limit (${limit:,}) automatically.", key=f"{key}_pct",
+            f"{label} 401k (% of gross salary)", 0.0, 100.0, step=0.5, key=_seed(f"w_{key}_pct", _pct_default(setting, salary)),
+            help=f"Rises with pay each year. Will be capped at the IRS limit (${limit:,}) automatically.",
         )
-        amt = min(float(salary) * pct / 100, limit)
-        st.sidebar.caption(f"= ${amt:,.0f}/yr")
-        return amt
+        st.sidebar.caption(f"= ${min(salary * pct / 100, limit):,.0f} this year")
+        return round(pct / 100, 6)
     return float(st.sidebar.number_input(
         f"{label} Annual 401k Contribution  (fixed)",
-        min_value=0, max_value=limit, value=int(default_amount), step=500, key=f"{key}_amt",
+        min_value=0, max_value=limit, step=500,
+        key=_seed(f"w_{key}_amt", int(min(dollars_401k(setting, salary), limit))),
     ))
 
 
@@ -600,18 +602,12 @@ def _investments_section(defaults) -> InvestmentProfile:
         help="Wedding, car purchase, etc. Subtracted from investable cash.",
     )
     k401 = _k401_contribution_input(
-        "Your", gross,
-        _wd(d_inv, "annual_401k_contribution", 23_000, int),
-        _pct_default(_wd(d_inv, "annual_401k_contribution", None), gross),
-        key="k401",
+        "Your", gross, _wd(d_inv, "annual_401k_contribution", 23_000), key="k401",
     )
-    partner_k401 = 0.0
+    partner_k401 = _wd(d_inv, "partner_annual_401k_contribution", 0)   # kept until they have pay
     if spouse > 0:
         partner_k401 = _k401_contribution_input(
-            "Partner", spouse,
-            _wd(d_inv, "partner_annual_401k_contribution", 0, int),
-            _pct_default(_wd(d_inv, "partner_annual_401k_contribution", None), spouse),
-            key="pk401",
+            "Partner", spouse, partner_k401, key="pk401",
         )
     hsa = st.sidebar.number_input(
         "Annual HSA Contribution  (fixed)", min_value=0, max_value=HSA_LIMIT_FAMILY,
@@ -1355,7 +1351,7 @@ def _tab_cash_flow(plan, tax_result, monthly_housing, monthly_lifestyle, monthly
     col_chart, col_detail = st.columns([1, 1])
 
     with col_chart:
-        monthly_k401 = plan.investments.annual_401k_contribution / 12
+        monthly_k401 = dollars_401k(plan.investments.annual_401k_contribution, plan.income.gross_annual_income) / 12
         monthly_hsa = plan.investments.annual_hsa_contribution / 12
 
         categories = ["Federal Tax", "FICA", "State Tax", "Housing", "Lifestyle",

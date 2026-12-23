@@ -129,7 +129,7 @@ housing:
 
 investments:
   current_liquid_cash: 100000          # current
-  annual_401k_contribution: 23000      # fixed — stays $23k/yr
+  annual_401k_contribution: 23000      # fixed — stays $23k/yr (0.06 = 6% of pay, rising with it)
   annual_hsa_contribution: 4150        # fixed
   annual_market_return: 0.08
   annual_inflation_rate: 0.03
