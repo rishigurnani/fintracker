@@ -93,7 +93,7 @@ def test_medicare_window_closes_three_months_after_the_birthday_month(born, clos
     assert _medicare_deadline(born).date == closes
 
 
-def test_page_moves_between_years_and_remembers_ticks(tmp_path):
+def test_page_moves_between_years_and_remembers_ticks_and_comments(tmp_path):
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
     year = date.today().year
@@ -104,7 +104,6 @@ import pathlib, sys
 sys.path.insert(0, {ROOT.as_posix()!r})
 import planner
 planner.CONFIG = pathlib.Path({tmp_path.as_posix()!r})
-planner.DONE_PATH = planner.CONFIG / "personal_done.yaml"
 planner.main()
 """, default_timeout=60).run()
     assert not at.exception and at.selectbox[0].value == year
@@ -112,6 +111,12 @@ planner.main()
     assert at.selectbox[0].value == year + 1
     at.checkbox(key=f"done_{year + 1}/Wed").check().run()
     assert list(yaml.safe_load((tmp_path / "personal_done.yaml").read_text())) == [f"{year + 1}/Wed"]
+    at.checkbox(key=f"done_{year + 1}/car_costs").check().run()       # a "Stay under" item
+    at.text_area[0].input("Ask about rates: 5%\nThen decide").run()
     at.button[0].click().run()
+    assert at.text_area[0].value == ""                                # each year has its own
     at.button[1].click().run()
-    assert at.checkbox(key=f"done_{year + 1}/Wed").value and not at.exception
+    assert at.checkbox(key=f"done_{year + 1}/Wed").value and at.checkbox(key=f"done_{year + 1}/car_costs").value
+    assert at.text_area[0].value == "Ask about rates: 5%\nThen decide" and not at.exception
+    at.text_area[0].input("").run()
+    assert set(yaml.safe_load((tmp_path / "personal_done.yaml").read_text())) == {f"{year + 1}/Wed", f"{year + 1}/car_costs"}

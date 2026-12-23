@@ -77,7 +77,7 @@ Your browser will open at `http://localhost:8501`.
 streamlit run planner.py
 ```
 
-It reads the same `config/personal.yaml` and never changes it. Ticks are saved in `config/personal_done.yaml` (gitignored).
+It reads the same `config/personal.yaml` and never changes it. Ticks and each year's comments are saved in `config/personal_done.yaml` (gitignored).
 Amounts are in each year's own dollars; "about" marks an estimate from the projection.
 
 Legal deadlines (401k, HSA, Roth IRA, Medicare, ...) are built in. Add your own, or replace a built-in one, with `deadlines`:

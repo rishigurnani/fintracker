@@ -2,7 +2,7 @@
 fintracker planner — what the plan needs you to do, one year at a time.
 Run with:  streamlit run planner.py
 
-View-only: it reads the same config/personal.yaml as app.py. Ticks are saved next to it.
+It reads the same config/personal.yaml as app.py and never changes it. Ticks and comments are saved next to it.
 """
 from __future__ import annotations
 
@@ -17,20 +17,22 @@ from fintracker.decisions import Decision, carried_over, plan_decisions, unused_
 from fintracker.timeline import plan_notices, year_label
 
 CONFIG = pathlib.Path(__file__).parent / "config"
-DONE_PATH = CONFIG / "personal_done.yaml"    # {decision id: date ticked}; gitignored like personal.yaml
+SAVED = "personal_done.yaml"    # {decision id: date ticked, year: comment}; gitignored like personal.yaml
 
 
-def _load_done() -> dict:
-    return (yaml.safe_load(DONE_PATH.read_text()) or {}) if DONE_PATH.exists() else {}
+def _load() -> dict:
+    path = CONFIG / SAVED
+    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
 
 
-def _save_tick(decision_id: str, widget_key: str) -> None:
-    done = _load_done()
-    if st.session_state[widget_key]:
-        done[decision_id] = date.today()
-    else:
-        done.pop(decision_id, None)
-    DONE_PATH.write_text(yaml.safe_dump(done, allow_unicode=True))
+def _save(entry, widget_key: str) -> None:
+    """Store the widget's value under ``entry``: a tick as today's date, a comment as its text. Empty removes it."""
+    saved, value = _load(), st.session_state[widget_key]
+    saved.pop(entry, None)
+    if value:
+        saved[entry] = date.today() if value is True else value
+    # sort_keys off: years and ids can't be compared with each other.
+    (CONFIG / SAVED).write_text(yaml.safe_dump(saved, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
 def _md(text: str) -> str:
@@ -49,9 +51,9 @@ def _when(d: Decision, today: date) -> str:
 
 def _show(d: Decision, done: dict, today: date) -> None:
     title = _md(d.title) + (f" ({d.year})" if d.year < today.year else "")
-    if d.kind in ("once", "yearly"):
+    if d.kind != "watch":
         key = f"done_{d.id}"
-        st.checkbox(title, value=d.id in done, key=key, on_change=_save_tick, args=(d.id, key))
+        st.checkbox(title, value=d.id in done, key=key, on_change=_save, args=(d.id, key))
     else:
         st.markdown(title)
     for line in filter(None, (d.detail, "" if d.id in done else _when(d, today))):
@@ -95,7 +97,7 @@ def main() -> None:
     if not (CONFIG / "personal.yaml").exists():
         st.info("Showing the sample plan. Add config/personal.yaml to see your own.")
 
-    done = _load_done()
+    done = _load()
     year = _pick_year(plan, sorted({d.year for d in decisions}), today)
     for key in unused_deadlines(plan, decisions):
         st.warning(f"The deadline for `{key}` in your YAML matches no decision. Check its name and year.")
@@ -106,8 +108,10 @@ def main() -> None:
 
     shown = {kind: [d for d in decisions if d.year == year and d.kind == kind]
              for kind in ("once", "yearly", "limit", "watch")}
-    to_do = shown["once"] + shown["yearly"]
+    to_do = shown["once"] + shown["yearly"] + shown["limit"]
     st.caption(f"{sum(d.id in done for d in to_do)} of {len(to_do)} done. Amounts are in {year} dollars.")
+    st.text_area(f"Comments for {year}", value=done.get(year, ""), key=f"comment_{year}",
+                 on_change=_save, args=(year, f"comment_{year}"))
     _group("Decisions this year", shown["once"], done, today)
     _group("Every year", shown["yearly"], done, today)
     _group("Stay under", shown["limit"], done, today)
