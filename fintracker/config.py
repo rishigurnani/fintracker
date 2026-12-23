@@ -65,6 +65,10 @@ def _date(v):
     return None if v is None else date.fromisoformat(str(v))
 
 
+def _deadline(d) -> Deadline:
+    return Deadline(_date(d["date"]), str(d.get("reason") or ""))
+
+
 def _build(cls, d, spec, **extra):
     """Instantiate ``cls`` from dict ``d`` using ``spec`` (+ any ``extra`` kwargs).
 
@@ -291,7 +295,7 @@ _KID_CAR_SPEC = [
 _EVENT_SPEC = [
     ("year", int, 0),
     ("description", str, ""),
-    ("deadline", _opt(lambda d: Deadline(_date(d["date"]), str(d.get("reason") or ""))), None, asdict),
+    ("deadline", _opt(_deadline), None, asdict),
     ("income_change", _raw, None),
     ("partner_income_change", _raw, None),
     ("stop_working", bool, False),
@@ -463,6 +467,7 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
         car=_dict_to_car(d["car"]) if "car" in d else None,
         business=_build(BusinessProfile, d["business"], _BUSINESS_SPEC) if "business" in d else None,
         notes=str(d.get("notes") or ""),
+        deadlines={key: _deadline(v) for key, v in (d.get("deadlines") or {}).items()},
     )
     fill_derived(plan)
     return plan
@@ -572,6 +577,8 @@ def _plan_to_dict(plan: FinancialPlan) -> dict:
 
     if plan.notes:
         d["notes"] = plan.notes
+    if plan.deadlines:
+        d["deadlines"] = {key: asdict(v) for key, v in plan.deadlines.items()}
     if plan.retirement:
         d["retirement"] = _dump(plan.retirement, _RETIREMENT_SPEC)
     if plan.college:

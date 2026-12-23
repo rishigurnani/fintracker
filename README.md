@@ -69,6 +69,29 @@ streamlit run app.py
 
 Your browser will open at `http://localhost:8501`.
 
+### The planner
+
+`app.py` shows your net worth over time. `planner.py` shows what you have to do, one year at a time, for that projection to hold:
+
+```bash
+streamlit run planner.py
+```
+
+It reads the same `config/personal.yaml` and never changes it. Ticks are saved in `config/personal_done.yaml` (gitignored).
+Amounts are in each year's own dollars; "about" marks an estimate from the projection.
+
+Legal deadlines (401k, HSA, Roth IRA, Medicare, ...) are built in. Add your own, or replace a built-in one, with `deadlines`:
+
+```yaml
+deadlines:
+  car_1: {date: 2027-06-30, reason: Lease ends}   # one-time: applies in that date's year
+  hsa: {date: 2027-03-01}                         # yearly: repeats every March 1
+```
+
+One-time keys: `car_1`, `car_2`, `kid_car_1`, `business_start`, `business_sale`, `wedding`, `pets`, `retire`, `pension_rollover`, `medicare`, `social_security` (add `_partner` to the last two for your partner).
+Yearly keys: `401k`, `401k_partner`, `hsa`, `roth_ira`, `529`, `solo_401k`, `sep_ira`, `brokerage`, `wedding_fund`, `surplus`, `rmd`, `roth_conversion`.
+Timeline events carry their own `deadline`. For a to-do with no effect on your finances, add an event with only `year`, `description` and `deadline`.
+
 ---
 
 ## Configuration
@@ -319,13 +342,15 @@ Every known bug has a regression test. See [`CONTRIBUTING.md`](CONTRIBUTING.md) 
 
 ```
 fintracker/
-├── app.py                  # Streamlit UI
+├── app.py                  # Streamlit UI: net worth over time
+├── planner.py              # Streamlit UI: what to do each year
 ├── fintracker/
 │   ├── models.py           # All dataclasses
 │   ├── tax_engine.py       # Federal + multi-state + SE tax
 │   ├── mortgage.py         # Exact amortization + PMI
 │   ├── strategies.py       # Strategy analyzer
 │   ├── projections.py      # Deterministic + Monte Carlo engine
+│   ├── decisions.py        # Turns the plan into dated decisions
 │   └── config.py           # YAML load/save
 ├── tests/                  # 360 tests
 ├── config/
@@ -376,7 +401,7 @@ All fields are optional unless noted. Multiple events can fire in the same year.
 |---|---|---|
 | `year` | int | **Required.** Fires at the start of this projection year |
 | `description` | str | **Required.** Label shown in the UI |
-| `deadline` | `{date, reason}` | Latest date the event can happen, and why. Stored only; doesn't affect the projection |
+| `deadline` | `{date, reason}` | Latest date the event can happen, and why. Shown in the planner; doesn't affect the projection |
 | `marriage` | bool | Switches to MFJ filing, upgrades HSA to family limit, scales medical costs |
 | `new_child` | bool | Increments child count; activates childcare and 529 contributions |
 | `child_birth_year_override` | int | Birth year offset for college cost timing (negative = already born) |

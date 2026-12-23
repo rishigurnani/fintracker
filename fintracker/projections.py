@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from typing import Optional
+from typing import Iterator, Optional
 
 import numpy as np
 
@@ -331,6 +331,7 @@ class EngineState:
     # This year's required minimum distribution, and the ordinary income it, any Roth
     # conversion and taxable Social Security stack into brackets/MAGI (_retirement_distributions).
     rmd: float = 0.0
+    roth_conversion: float = 0.0
     retirement_ordinary: float = 0.0
     # Bracket-based tax rate on the next 401k/IRA dollars (None until first computed).
     wd_tax_rate: Optional[float] = None
@@ -626,15 +627,17 @@ class ProjectionEngine:
     # ------------------------------------------------------------------ #
 
     def run_deterministic(self) -> list[YearlySnapshot]:
+        return [snap for _, snap in self.iter_years()]
+
+    def iter_years(self) -> Iterator[tuple[EngineState, YearlySnapshot]]:
+        """Each year's snapshot with the live state behind it, before it moves to the next year."""
         state = self._initial_state()
-        snapshots: list[YearlySnapshot] = []
         for year in range(1, self._horizon() + 1):
             self._apply_timeline_events(state, year)
             self._evaluate_failsafes(state, year)
             snap = self._compute_year(state, year)
-            snapshots.append(snap)
+            yield state, snap
             self._advance_state(state, snap)
-        return snapshots
 
     def run_monte_carlo(self, *args, **kwargs) -> MonteCarloResult:
         """Run N Monte Carlo simulations with randomized economic parameters.
@@ -1146,7 +1149,8 @@ class ProjectionEngine:
         # dropping an ordinary under-the-limit Roth contribution.)
         tax_f        = self._tax_f(state)
         roth_limit   = ROTH_IRA_LIMIT * tax_f * (2 if state.is_married else 1)
-        roth_desired = min(inv.annual_roth_ira_contribution, roth_limit)
+        # The IRS also caps it at the household's earned income (pay plus business profit).
+        roth_desired = min(inv.annual_roth_ira_contribution, roth_limit, state.gross_income + max(0.0, biz_net))
         if roth_desired <= 0:
             roth_contrib = 0.0
         elif self._plan.strategies.use_backdoor_roth:
@@ -1423,6 +1427,7 @@ class ProjectionEngine:
         state.roth_ira_balance += conv
         state.roth_contribution_basis += conv
         state.roth_vested_basis += conv   # converted past 59½: penalty-free
+        state.roth_conversion = conv
         state.retirement_ordinary = state.rmd + taxable_ss + conv
 
     def _roth_conversion(self, state: EngineState, age: Optional[int], other_ordinary: float) -> float:
@@ -1607,16 +1612,18 @@ class ProjectionEngine:
         is_family = state.is_married or state.num_children > 0
         tax_f     = self._tax_f(state)
         hsa_limit = (HSA_LIMIT_FAMILY if is_family else HSA_LIMIT_SINGLE) * tax_f
-        hsa       = min(inv.annual_hsa_contribution, hsa_limit) if strat.maximize_hsa else 0.0
+        # Medicare enrollment ends HSA eligibility.
+        on_medicare = self._medicare_enrolled(False, year) > 0
+        hsa       = min(inv.annual_hsa_contribution, hsa_limit) if strat.maximize_hsa and not on_medicare else 0.0
 
         # Age-aware 401k ceiling: catch-up (age 50+) vs base, by each person's own
         # age this projection year.  Without a RetirementProfile the age is
         # unknown and limit_401k falls back to the catch-up ceiling.
-        k401         = min(inv.annual_401k_contribution, limit_401k(self._age_in_year(year), tax_f))
-        partner_k401 = (
-            min(inv.partner_annual_401k_contribution, limit_401k(self._age_in_year(year, partner=True), tax_f))
-            if state.income_partner > 0 else 0.0
-        )
+        # Deferrals come out of a paycheck, so each person's pay is also a ceiling.
+        k401         = min(inv.annual_401k_contribution, limit_401k(self._age_in_year(year), tax_f),
+                           state.income_primary)
+        partner_k401 = min(inv.partner_annual_401k_contribution,
+                           limit_401k(self._age_in_year(year, partner=True), tax_f), state.income_partner)
 
         # Employer match — free money, goes straight to retirement, no tax impact on employee
         employer_match = 0.0

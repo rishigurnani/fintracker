@@ -1,0 +1,117 @@
+"""The planner's yearly decision list and its page."""
+import pathlib
+from datetime import date
+
+import pytest
+import yaml
+
+from fintracker.config import _dict_to_plan, _plan_to_dict
+from fintracker.decisions import _medicare_deadline, carried_over, plan_decisions, unused_deadlines
+from fintracker.models import (
+    CarProfile, Deadline, Failsafe, FailsafeAction, FailsafeCondition, LifestyleProfile, RetirementProfile, TimelineEvent,
+)
+from tests.builders import investments, make_plan
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+IN_2026, IN_2027 = date(2026, 6, 1), date(2027, 2, 1)
+
+
+def _plan(**kw):
+    return make_plan(**{
+        "investments": investments(current_liquid_cash=500_000, annual_401k_contribution=10_000,
+                                   annual_inflation_rate=0.03, current_pension_balance=50_000),
+        "timeline_events": [TimelineEvent(2, "Wed", marriage=True, extra_one_time_expense=1_000)],
+        "car": CarProfile(car_price=20_000, next_purchase_years=[2]),
+        "retirement": RetirementProfile(current_age=60, retirement_age=65),
+        "birthday": date(1966, 5, 24), "reference_year": 2026, "lock_to_reference": True, **kw})
+
+
+def _by_id(plan, today=IN_2026):
+    return {d.id: d for d in plan_decisions(plan, today)}
+
+
+def test_events_purchases_and_contributions_land_in_their_calendar_year():
+    found = _by_id(_plan())
+    assert found["2027/Wed"].detail == "Spend at most $1,030"
+    assert found["2027/Wed"].deadline.date == date(2027, 12, 31)      # legal date for marriage
+    assert "$20,600" in found["2027/car_1"].title and "2026/car_1" not in found
+    assert found["2026/401k"].deadline.date == date(2026, 12, 31)
+
+
+def test_retirement_rolls_the_pension_and_ends_401k_contributions():
+    found = _by_id(_plan())
+    assert {"2031/retire", "2031/pension_rollover", "2031/medicare", "2030/401k"} <= found.keys()
+    assert "2031/401k" not in found
+
+
+def test_pets_must_be_gone_before_the_cutoff_year():
+    found = _by_id(_plan(lifestyle=LifestyleProfile(num_pets=1, annual_pet_cost=1_000, pets_until_age=63)))
+    assert found["2028/pets"].deadline.date == date(2028, 12, 31)
+    assert "2028/pet_costs" in found and "2029/pet_costs" not in found
+
+
+def test_failsafe_shows_only_in_its_window():
+    fs = Failsafe("trim", [FailsafeCondition("brokerage_balance", "below", 1_000, start_year=2, end_year=3)],
+                  FailsafeAction(annual_vacation=500))
+    years = [d.year for d in plan_decisions(_plan(failsafes=[fs]), IN_2026) if d.kind == "watch"]
+    assert years == [2027, 2028]
+
+
+def test_same_event_name_twice_in_a_year_gets_two_ids():
+    ids = [d.id for d in plan_decisions(_plan(timeline_events=[TimelineEvent(2, "Trip"), TimelineEvent(2, "Trip")]), IN_2026)]
+    assert len(ids) == len(set(ids)) and "2027/Trip (2)" in ids
+
+
+def test_unticked_items_carry_over_but_past_commitments_do_not():
+    plan = _plan(timeline_events=[TimelineEvent(1, "Move"), TimelineEvent(1, "Sell")])
+    decisions = plan_decisions(plan, IN_2027)
+    left = carried_over(decisions, {"2026/Sell": IN_2026}, IN_2027)
+    assert [d.id for d in left] == ["2026/Move"] and left[0].is_overdue(IN_2027)
+    assert "2027/car_1" in {d.id for d in decisions}                  # same id as seen from 2026
+
+
+def test_last_years_hsa_stays_open_until_tax_day():
+    plan = _plan(investments=investments(annual_hsa_contribution=3_000), strategies=_dict_to_plan({}).strategies)
+    decisions = plan_decisions(plan, IN_2027)
+    assert "2026/hsa" in {d.id for d in carried_over(decisions, {}, IN_2027)}
+    assert "2026/hsa" not in {d.id for d in carried_over(decisions, {}, date(2027, 4, 16))}
+
+
+def test_own_deadlines_round_trip_apply_and_report_mistakes():
+    plan = _plan(deadlines={"car_1": Deadline(date(2027, 6, 30), "Lease ends"), "401k": Deadline(date(2026, 3, 1)),
+                            "retire": Deadline(date(2030, 1, 1))})     # retires in 2031
+    assert _dict_to_plan(yaml.safe_load(yaml.safe_dump(_plan_to_dict(plan)))).deadlines == plan.deadlines
+    found = _by_id(plan)
+    assert found["2027/car_1"].deadline == plan.deadlines["car_1"]
+    assert found["2029/401k"].deadline.date == date(2029, 3, 1)
+    assert unused_deadlines(plan, list(found.values())) == ["retire"]
+
+
+@pytest.mark.parametrize("born, closes", [(date(1996, 5, 24), date(2061, 8, 31)), (date(1996, 11, 24), date(2062, 2, 28)),
+                                          (date(1996, 5, 1), date(2061, 7, 31)), (date(1996, 9, 2), date(2061, 12, 31))])
+def test_medicare_window_closes_three_months_after_the_birthday_month(born, closes):
+    assert _medicare_deadline(born).date == closes
+
+
+def test_page_moves_between_years_and_remembers_ticks(tmp_path):
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+    year = date.today().year
+    plan = _plan(reference_year=year, timeline_events=[TimelineEvent(2, "Wed", marriage=True)])
+    (tmp_path / "personal.yaml").write_text(yaml.safe_dump(_plan_to_dict(plan)))
+    at = AppTest.from_string(f"""
+import pathlib, sys
+sys.path.insert(0, {ROOT.as_posix()!r})
+import planner
+planner.CONFIG = pathlib.Path({tmp_path.as_posix()!r})
+planner.DONE_PATH = planner.CONFIG / "personal_done.yaml"
+planner.main()
+""", default_timeout=60).run()
+    assert not at.exception and at.selectbox[0].value == year
+    at.button[1].click().run()
+    assert at.selectbox[0].value == year + 1
+    at.checkbox(key=f"done_{year + 1}/Wed").check().run()
+    assert list(yaml.safe_load((tmp_path / "personal_done.yaml").read_text())) == [f"{year + 1}/Wed"]
+    at.button[0].click().run()
+    at.button[1].click().run()
+    assert at.checkbox(key=f"done_{year + 1}/Wed").value and not at.exception

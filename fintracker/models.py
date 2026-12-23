@@ -766,7 +766,7 @@ EVENT_AMOUNTS = (
 
 @dataclass
 class Deadline:
-    """The latest real date an event can happen, and why. Informational: the engine ignores it."""
+    """The latest real date a decision can happen, and why. Shown in planner.py; the engine ignores it."""
     date: date
     reason: str = ""
 
@@ -910,6 +910,7 @@ class FinancialPlan:
     car:      Optional[CarProfile]      = None
     business: Optional[BusinessProfile]  = None
     notes:    str = ""  # freeform text (markdown) shown in the app's Notes tab
+    deadlines: dict[str, Deadline] = field(default_factory=dict)   # by decision key, see decisions.py
     birthday: Optional[date] = None
     partner_birthday: Optional[date] = None
     # Locked: Year 1 of every year field is reference_year. Floating: it is this

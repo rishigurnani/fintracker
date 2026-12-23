@@ -14,6 +14,8 @@ lock_to_reference: false
 # reference_year: 2026             # needed only when locked
 # balances_as_of: 2026-12-22       # last balance/income update; reminder after 3 months
 # costs_year: 2026                 # year your costs were entered; later years raise them to current prices
+# deadlines:                       # shown in planner.py; replaces its built-in dates (keys: see README)
+#   car_1: {date: 2027-06-30, reason: Lease ends}
 projection_years: 30
 
 income:
