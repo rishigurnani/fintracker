@@ -455,6 +455,8 @@ class YearlySnapshot:
     annual_fica_tax: float = 0.0
     annual_state_tax: float = 0.0
 
+    partner_gross_income: float = 0.0   # partner's share of gross_income
+
     # Newly-modelled recurring costs (all already included in the aggregate they
     # belong to — insurance premiums, self-LTC and Medicare are folded into
     # annual_lifestyle_cost; car operating cost is a separate car outflow). These
@@ -1308,6 +1310,7 @@ class ProjectionEngine:
         return YearlySnapshot(
             year=year,
             gross_income=state.gross_income,
+            partner_gross_income=state.income_partner,
             net_income=net_income,
             annual_tax_total=tax,
             annual_housing_cost=housing_cost,
@@ -1662,7 +1665,8 @@ class ProjectionEngine:
         """
         p = self._plan
         tmp_inc = IncomeProfile(
-            gross_annual_income=state.gross_income,
+            gross_annual_income=state.income_primary,
+            spouse_gross_annual_income=state.income_partner,
             filing_status=state.filing_status,
             state=p.income.state,
             other_state_flat_rate=p.income.other_state_flat_rate,

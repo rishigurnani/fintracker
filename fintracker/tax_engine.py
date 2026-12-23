@@ -363,19 +363,22 @@ def _federal_ltcg_tax(gain: float, ordinary_taxable_income: float,
     return in_15 * 0.15 + in_20 * 0.20
 
 
-def _fica_taxes(gross: float, hsa_deduction: float,
+def _fica_taxes(earners: tuple[float, float], hsa_deduction: float,
                 filing_status: FilingStatus,
                 inflation_factor: float = 1.0) -> tuple[float, float, float]:
     """FICA: (social security, medicare, additional medicare). HSA is FICA-exempt.
 
-    The Social Security wage base is inflation-indexed (it rises annually in
-    reality); the Additional Medicare Tax threshold is NOT — it is fixed by
-    statute and does not index.
+    ``earners`` is (primary, spouse) pay; the HSA comes out of the primary's first.
+    The Social Security wage base caps each earner separately and is inflation-indexed
+    (it rises annually in reality); the Additional Medicare Tax threshold is NOT — it
+    is fixed by statute and does not index.
     """
-    ss_base = min(gross - hsa_deduction, SS_WAGE_BASE * inflation_factor)
+    wage_base = SS_WAGE_BASE * inflation_factor
+    primary, spouse = earners[0] - hsa_deduction, earners[1]
+    ss_base = min(max(0.0, primary), wage_base) + min(spouse + min(0.0, primary), wage_base)
     ss_tax = max(0.0, ss_base) * _SS_RATE
 
-    medicare_base = max(0.0, gross - hsa_deduction)
+    medicare_base = max(0.0, primary + spouse)
     medicare_tax = medicare_base * _MEDICARE_RATE
 
     add_medicare_threshold = by_filing_status(
@@ -483,8 +486,9 @@ class TaxEngine:
         fed_deduction = _federal_deduction(filing_status, state_tax, deductions, inflation_factor, tax_year)
         federal_tax = _federal_income_tax(gross, filing_status, k401_deduction, hsa_deduction,
                                           inflation_factor, deduction=fed_deduction)
-        ss_tax, medicare_tax, add_medicare_tax = _fica_taxes(gross, hsa_deduction, filing_status,
-                                                             inflation_factor)
+        spouse = income.spouse_gross_annual_income
+        ss_tax, medicare_tax, add_medicare_tax = _fica_taxes((gross - spouse, spouse), hsa_deduction,
+                                                             filing_status, inflation_factor)
 
         return TaxResult(
             federal_income_tax=federal_tax,

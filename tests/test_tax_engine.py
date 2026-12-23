@@ -10,10 +10,12 @@ We test:
   - Edge cases: zero income, very high income
 """
 import pytest
+from fintracker.constants import SS_WAGE_BASE
 from fintracker.models import (
     FilingStatus, State,
     IncomeProfile, InvestmentProfile, StrategyToggles,
 )
+from fintracker.projections import ProjectionEngine
 from fintracker.tax_engine import _STATE_TAX_CONFIGS, _state_brackets, TaxEngine, _apply_brackets
 
 
@@ -158,6 +160,30 @@ class TestHSADeduction:
         r_with_hsa = self.engine.calculate(self.income, with_hsa, strat_on)
 
         assert r_with_hsa.total_fica < r_no_hsa.total_fica
+
+    @pytest.mark.parametrize("primary, spouse, hsa, taxed", [
+        (150_000, 150_000, 0, 300_000),                    # both under the cap: all taxed
+        (300_000, 100_000, 0, SS_WAGE_BASE + 100_000),     # only the high earner is capped
+        (150_000, 150_000, 9_000, 291_000),                # HSA saves Social Security tax
+        (300_000, 100_000, 9_000, SS_WAGE_BASE + 100_000), # still over the cap: no saving
+        (0, 100_000, 9_000, 91_000),                       # falls through to the only earner
+        (0, 0, 9_000, 0),
+    ])
+    def test_social_security_cap_is_per_earner(self, primary, spouse, hsa, taxed):
+        income = IncomeProfile(primary, FilingStatus.MARRIED_FILING_JOINTLY, State.TEXAS,
+                               spouse_gross_annual_income=spouse)
+        r = self.engine.calculate(income, InvestmentProfile(annual_hsa_contribution=hsa),
+                                  StrategyToggles(maximize_hsa=True, maximize_401k=False))
+        assert r.social_security_tax == pytest.approx(taxed * 0.062)
+        assert r.medicare_tax == pytest.approx(max(0, primary + spouse - hsa) * 0.0145)
+
+    def test_projection_caps_social_security_per_earner(self, simple_plan):
+        simple_plan.income = IncomeProfile(150_000, FilingStatus.MARRIED_FILING_JOINTLY, State.TEXAS,
+                                         spouse_gross_annual_income=150_000)
+        simple_plan.strategies.maximize_hsa = False
+        snap = ProjectionEngine(simple_plan).run_deterministic()[0]
+        assert snap.partner_gross_income == 150_000
+        assert snap.annual_fica_tax == pytest.approx(300_000 * 0.0765 + 50_000 * 0.009)
 
     def test_hsa_deduction_amount_matches_contribution(self):
         with_hsa = InvestmentProfile(annual_hsa_contribution=4_150)

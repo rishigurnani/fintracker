@@ -2415,7 +2415,8 @@ def render_dashboard(plan: FinancialPlan) -> None:
 
     # Derive year-1 income profile from the snapshot (events already applied)
     yr1_income_profile = IncomeProfile(
-        gross_annual_income=yr1.gross_income,
+        gross_annual_income=yr1.gross_income - yr1.partner_gross_income,
+        spouse_gross_annual_income=yr1.partner_gross_income,
         filing_status=yr1.filing_status,
         state=plan.income.state,
         other_state_flat_rate=plan.income.other_state_flat_rate,
