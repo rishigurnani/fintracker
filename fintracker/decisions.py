@@ -3,11 +3,12 @@ What the plan needs you to do, year by year. Read-only: planner.py shows it.
 
 ``plan_decisions`` runs the same projection as the net-worth app and turns each year into
 decisions of four kinds: "once" (events, purchases, retiring), "yearly" (contributions),
-"limit" (spending the projection counts on) and "watch" (failsafes).
+"limit" (spending the projection counts on) and "watch" (failsafes). ``own_tasks`` adds yours ("task").
 Amounts are in the dollars of their own year.
 """
 from __future__ import annotations
 
+import re
 from calendar import monthrange
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -20,7 +21,7 @@ from fintracker.timeline import resolve_plan
 
 @dataclass(frozen=True)
 class Decision:
-    kind: str        # "once" | "yearly" | "limit" | "watch"
+    kind: str        # "once" | "yearly" | "limit" | "watch" | "task"
     key: str         # names the decision in the YAML's `deadlines:`
     title: str
     detail: str = ""
@@ -327,10 +328,26 @@ def plan_decisions(plan: FinancialPlan, today: Optional[date] = None) -> list[De
     return past + _decisions_from(plan, this_year)
 
 
+def _own_task(line: str, year: int) -> Decision:
+    day, _, title = line.partition(" ")
+    try:
+        deadline = Deadline(date.fromisoformat(day if title else ""))
+    except ValueError:      # no date in front
+        deadline, title = None, line
+    return Decision("task", f"task: {title}", title, deadline=deadline, year=year)
+
+
+def own_tasks(saved: dict) -> list[Decision]:
+    """The tasks typed under each "<year> tasks" entry: one per line, with an optional YYYY-MM-DD in front."""
+    tasks = [_own_task(line.strip(), int(entry[:4])) for entry, text in saved.items()
+             if re.fullmatch(r"\d{4} tasks", str(entry)) for line in text.splitlines() if line.strip()]
+    return list({t.id: t for t in tasks}.values())      # a repeated line counts once
+
+
 def carried_over(decisions: list[Decision], done, today: date) -> list[Decision]:
-    """Unfinished items from earlier years: one-time ones, and yearly ones still before their deadline."""
+    """Unfinished items from earlier years: one-time ones, your own, and yearly ones still before their deadline."""
     return [d for d in decisions if d.year < today.year and d.id not in done
-            and (d.kind == "once" or (d.kind == "yearly" and d.deadline and not d.is_overdue(today)))]
+            and (d.kind in ("once", "task") or (d.kind == "yearly" and d.deadline and not d.is_overdue(today)))]
 
 
 def unused_deadlines(plan: FinancialPlan, decisions: list[Decision]) -> list[str]:

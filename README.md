@@ -77,7 +77,9 @@ Your browser will open at `http://localhost:8501`.
 streamlit run planner.py
 ```
 
-It reads the same `config/personal.yaml` and never changes it. Ticks and each year's comments are saved in `config/personal_done.yaml` (gitignored).
+It reads the same `config/personal.yaml` and never changes it. Ticks, each year's comments and your own tasks are saved in `config/personal_done.yaml` (gitignored).
+
+Type your own tasks in the box for that year, one per line. Start a line with a date (`2027-06-30 Call HR`) to give it a deadline. Edit or delete the line to change or remove the task; changing its wording clears its tick. Unfinished tasks carry over to the current year.
 Amounts are in each year's own dollars; "about" marks an estimate from the projection.
 
 Legal deadlines (401k, HSA, Roth IRA, Medicare, ...) are built in. Add your own, or replace a built-in one, with `deadlines`:

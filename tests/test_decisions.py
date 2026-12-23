@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from fintracker.config import _dict_to_plan, _plan_to_dict
-from fintracker.decisions import _medicare_deadline, carried_over, plan_decisions, unused_deadlines
+from fintracker.decisions import _medicare_deadline, carried_over, own_tasks, plan_decisions, unused_deadlines
 from fintracker.models import (
     CarProfile, Deadline, Failsafe, FailsafeAction, FailsafeCondition, LifestyleProfile, RetirementProfile, TimelineEvent,
 )
@@ -93,19 +93,53 @@ def test_medicare_window_closes_three_months_after_the_birthday_month(born, clos
     assert _medicare_deadline(born).date == closes
 
 
-def test_page_moves_between_years_and_remembers_ticks_and_comments(tmp_path):
-    pytest.importorskip("streamlit")
+def test_own_tasks_read_dates_skip_blanks_and_repeats():
+    saved = {"2026 tasks": "2026-05-01 Call HR\n\n  Buy desk \nBuy desk\n2026-13-45 Odd date\n2026-05-01",
+             "2026/Plan tasks": IN_2026, 2026: "a comment"}
+    tasks = {t.title: t.deadline and t.deadline.date for t in own_tasks(saved)}
+    assert tasks == {"Call HR": date(2026, 5, 1), "Buy desk": None, "2026-13-45 Odd date": None, "2026-05-01": None}
+
+
+def test_unfinished_own_tasks_carry_over_even_from_before_the_plan():
+    tasks = own_tasks({"2020 tasks": "Old one", "2026 tasks": "2026-05-01 Call HR\nDone one", "2027 tasks": "New"})
+    left = carried_over(tasks, {"2026/task: Done one": IN_2026}, IN_2027)
+    assert [t.title for t in left] == ["Old one", "Call HR"] and all(t.is_overdue(IN_2027) for t in left)
+
+
+def _planner_page(tmp_path, plan):
     from streamlit.testing.v1 import AppTest
-    year = date.today().year
-    plan = _plan(reference_year=year, timeline_events=[TimelineEvent(2, "Wed", marriage=True)])
     (tmp_path / "personal.yaml").write_text(yaml.safe_dump(_plan_to_dict(plan)))
-    at = AppTest.from_string(f"""
+    return AppTest.from_string(f"""
 import pathlib, sys
 sys.path.insert(0, {ROOT.as_posix()!r})
 import planner
 planner.CONFIG = pathlib.Path({tmp_path.as_posix()!r})
 planner.main()
 """, default_timeout=60).run()
+
+
+def test_page_adds_ticks_edits_and_deletes_own_tasks(tmp_path):
+    pytest.importorskip("streamlit")
+    year = date.today().year
+    (tmp_path / "personal_done.yaml").write_text(f"{year - 5} tasks: Old one\n")
+    at = _planner_page(tmp_path, _plan(reference_year=year))
+    box = f"tasks_{year}"
+    assert at.selectbox[0].value == year and at.checkbox(key=f"done_{year - 5}/task: Old one").label == f"Old one ({year - 5})"
+    at.text_area(key=box).input(f"{year}-12-31 Pay $5\nCall HR").run()
+    at.checkbox(key=f"done_{year}/task: Call HR").check().run()
+    assert at.checkbox(key=f"done_{year}/task: Call HR").value and not at.exception
+    assert any(c.value.startswith("1 of ") for c in at.caption)
+    at.text_area(key=box).input("Call HR").run()
+    assert not [c for c in at.checkbox if "Pay" in c.label] and at.checkbox(key=f"done_{year}/task: Call HR").value
+    at.text_area(key=box).input("").run()
+    assert not [c for c in at.checkbox if "Call HR" in c.label] and not at.exception
+
+
+def test_page_moves_between_years_and_remembers_ticks_and_comments(tmp_path):
+    pytest.importorskip("streamlit")
+    year = date.today().year
+    plan = _plan(reference_year=year, timeline_events=[TimelineEvent(2, "Wed", marriage=True)])
+    at = _planner_page(tmp_path, plan)
     assert not at.exception and at.selectbox[0].value == year
     at.button[1].click().run()
     assert at.selectbox[0].value == year + 1

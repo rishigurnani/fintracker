@@ -2,7 +2,7 @@
 fintracker planner — what the plan needs you to do, one year at a time.
 Run with:  streamlit run planner.py
 
-It reads the same config/personal.yaml as app.py and never changes it. Ticks and comments are saved next to it.
+It reads the same config/personal.yaml as app.py and never changes it. Ticks, comments and your own tasks are saved next to it.
 """
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ import streamlit as st
 import yaml
 
 from fintracker.config import load_plan_or_sample
-from fintracker.decisions import Decision, carried_over, plan_decisions, unused_deadlines
+from fintracker.decisions import Decision, carried_over, own_tasks, plan_decisions, unused_deadlines
 from fintracker.timeline import plan_notices, year_label
 
 CONFIG = pathlib.Path(__file__).parent / "config"
-SAVED = "personal_done.yaml"    # {decision id: date ticked, year: comment}; gitignored like personal.yaml
+SAVED = "personal_done.yaml"    # {decision id: date ticked, year: comment, "year tasks": tasks}; gitignored like personal.yaml
 
 
 def _load() -> dict:
@@ -101,17 +101,22 @@ def main() -> None:
     year = _pick_year(plan, sorted({d.year for d in decisions}), today)
     for key in unused_deadlines(plan, decisions):
         st.warning(f"The deadline for `{key}` in your YAML matches no decision. Check its name and year.")
+    decisions += own_tasks(done)
     if year == today.year:
         for notice in plan_notices(plan, today):
             st.warning(notice)
         _group("Still open from earlier years", carried_over(decisions, done, today), done, today)
 
     shown = {kind: [d for d in decisions if d.year == year and d.kind == kind]
-             for kind in ("once", "yearly", "limit", "watch")}
-    to_do = shown["once"] + shown["yearly"] + shown["limit"]
+             for kind in ("task", "once", "yearly", "limit", "watch")}
+    to_do = shown["task"] + shown["once"] + shown["yearly"] + shown["limit"]
     st.caption(f"{sum(d.id in done for d in to_do)} of {len(to_do)} done. Amounts are in {year} dollars.")
     st.text_area(f"Comments for {year}", value=done.get(year, ""), key=f"comment_{year}",
                  on_change=_save, args=(year, f"comment_{year}"))
+    st.text_area(f"Your own tasks for {year}, one per line", value=done.get(f"{year} tasks", ""), key=f"tasks_{year}",
+                 on_change=_save, args=(f"{year} tasks", f"tasks_{year}"),
+                 placeholder=f"{year}-06-30 Call HR (the date is optional)")
+    _group("Your tasks", shown["task"], done, today)
     _group("Decisions this year", shown["once"], done, today)
     _group("Every year", shown["yearly"], done, today)
     _group("Stay under", shown["limit"], done, today)
