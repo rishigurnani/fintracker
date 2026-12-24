@@ -199,6 +199,19 @@ def test_future_home_is_taxed_on_its_price_in_the_purchase_year():
     assert [snaps[i].annual_housing_cost for i in (4, 5)] == pytest.approx([5_000, 5_150])
 
 
+def test_hoa_starts_with_the_home_inflates_and_an_event_changes_it():
+    def costs(hoa, amounts):
+        plan = _plan(costs_year=2026, housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=1_000,
+                                                             annual_rent_increase_rate=0.0, monthly_hoa=hoa),
+                     investments=investments(current_liquid_cash=2_000_000, annual_inflation_rate=0.03),
+                     timeline_events=[TimelineEvent(2, "Home", buy_home=True, new_home_price=500_000,
+                                                    new_home_down_payment=100_000, new_home_interest_rate=0.06),
+                                      TimelineEvent(4, "Fee change", amounts=amounts)])
+        return [s.annual_housing_cost for s in ProjectionEngine(resolve_plan(plan, date(2026, 6, 1))).run_deterministic()[:5]]
+    added = [a - b for a, b in zip(costs(100.0, {"monthly_hoa": 50.0}), costs(0.0, {}))]
+    assert added == pytest.approx([0, 1_200 * 1.03, 1_200 * 1.03 ** 2, 600 * 1.03 ** 3, 600 * 1.03 ** 4])
+
+
 def test_partner_uses_their_own_age():
     plan = _plan(locked=False, timeline_events=[TimelineEvent(1, "Wed", marriage=True)], projection_years=6,
                  income=IncomeProfile(100_000, FilingStatus.SINGLE, State.TEXAS, spouse_gross_annual_income=100_000),

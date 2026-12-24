@@ -105,6 +105,7 @@ class HousingProfile:
     annual_insurance: float = 2_000
     annual_maintenance_rate: float = 0.01
     pmi_annual_rate: float = 0.005
+    monthly_hoa: float = 0.0
     is_renting: bool = False
     monthly_rent: float = 0.0
     annual_rent_increase_rate: float = 0.03
@@ -120,6 +121,11 @@ class HousingProfile:
     @property
     def requires_pmi(self) -> bool:
         return self.down_payment_pct < 0.20 and not self.is_renting
+
+    def annual_carrying_cost(self, home_price: float) -> float:
+        """What owning a home at this price costs a year besides the loan: tax, upkeep, insurance and HOA."""
+        return (home_price * (self.annual_property_tax_rate + self.annual_maintenance_rate)
+                + self.annual_insurance + self.monthly_hoa * 12)
 
 
 # ---------------------------------------------------------------------------
@@ -760,7 +766,7 @@ class CarProfile:
 EVENT_AMOUNTS = (
     "annual_401k_contribution", "partner_annual_401k_contribution", "annual_hsa_contribution",
     "annual_529_contribution", "annual_roth_ira_contribution", "annual_vacation",
-    "monthly_other_recurring", "annual_life_insurance_premium",
+    "monthly_other_recurring", "annual_life_insurance_premium", "monthly_hoa",
 )
 
 

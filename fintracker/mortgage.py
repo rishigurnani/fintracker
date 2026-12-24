@@ -164,9 +164,4 @@ class MortgageCalculator:
         return current_balance * self._p.pmi_annual_rate / 12
 
     def _monthly_taxes_insurance(self) -> float:
-        annual = (
-            self._p.home_price * self._p.annual_property_tax_rate
-            + self._p.annual_insurance
-            + self._p.home_price * self._p.annual_maintenance_rate
-        )
-        return annual / 12
+        return self._p.annual_carrying_cost(self._p.home_price) / 12

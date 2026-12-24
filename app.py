@@ -205,7 +205,7 @@ _PERCENT = re.compile("rate|pct|yield|return|haircut|factor|multiplier")
 
 def _label(name: str) -> str:
     """A setting's YAML name as an input label: ``pmi_annual_rate`` → ``PMI annual rate (%)``."""
-    text = re.sub("hsa|pmi|aotc|ira", lambda m: m[0].upper(), name.replace("_", " ").removesuffix(" pct"))
+    text = re.sub("hsa|hoa|pmi|aotc|ira", lambda m: m[0].upper(), name.replace("_", " ").removesuffix(" pct"))
     return text[0].upper() + text[1:] + (" (%)" if _PERCENT.search(name) else "")
 
 
@@ -996,7 +996,7 @@ def _event_inputs(i, ev_def, plan) -> TimelineEvent:
         value=_wd(ev_def, "extra_one_time_income", 0, int), key=f"ev_bonus_{i}",
     )
     old_amounts = _wd(ev_def, "amounts", {})
-    now = {**vars(plan.lifestyle), **vars(plan.investments)} if plan else {}
+    now = {**vars(plan.lifestyle), **vars(plan.investments), **vars(plan.housing)} if plan else {}
     changed = st.multiselect("Change a contribution or spending", EVENT_AMOUNTS, format_func=_label,
                              key=_seed(f"w_ev_amounts_{i}", list(old_amounts)))
     amounts = {n: _spec_input(f"w_ev_{i}_{n}", float(old_amounts.get(n, now.get(n, 0.0))), n, float, 0.0) for n in changed}

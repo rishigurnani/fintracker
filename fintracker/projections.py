@@ -244,6 +244,7 @@ class EngineState:
     # The plan's settings, as changed so far by timeline events (EVENT_AMOUNTS)
     investments: InvestmentProfile
     lifestyle: LifestyleProfile
+    housing: HousingProfile
 
     # Income
     income_primary: float
@@ -850,6 +851,7 @@ class ProjectionEngine:
         state = EngineState(
             investments=inv,
             lifestyle=p.lifestyle,
+            housing=p.housing,
             income_primary=p.income.gross_annual_income,
             income_partner=p.income.spouse_gross_annual_income,
             filing_status=p.income.filing_status,
@@ -987,7 +989,7 @@ class ProjectionEngine:
             state.parent_care_active = False
 
         # Contributions and spending
-        for section in ("investments", "lifestyle"):
+        for section in ("investments", "lifestyle", "housing"):
             profile = getattr(state, section)
             setattr(state, section, replace(
                 profile, **{k: v for k, v in ev.amounts.items() if hasattr(profile, k)}))
@@ -1761,7 +1763,6 @@ class ProjectionEngine:
         self, state: EngineState, year: int, inf_f: float
     ) -> tuple[float, float, float, float]:
         """Returns (annual_cost, home_equity, home_value, eoy_mortgage_balance)."""
-        p = self._plan
         if state.is_renting:
             # monthly_rent is advanced each year by annual_rent_increase_rate
             # in _advance_state — already in nominal terms, no inf_f needed.
@@ -1770,10 +1771,7 @@ class ProjectionEngine:
         mc = state.mortgage_calc
         if mc:
             ref           = state.home_price_ref
-            monthly_other = (
-                state.home_price_today * (p.housing.annual_property_tax_rate + p.housing.annual_maintenance_rate)
-                + p.housing.annual_insurance
-            ) / 12 * inf_f
+            monthly_other = state.housing.annual_carrying_cost(state.home_price_today) / 12 * inf_f
 
             mortgage_yr   = year - state.mortgage_year_offset
             # Once the loan term is over the mortgage is paid off: stop charging
@@ -1794,10 +1792,7 @@ class ProjectionEngine:
             return cost, equity, state.home_value, eoy_balance
 
         # Owned outright
-        cost = (
-            state.home_price_today * (p.housing.annual_property_tax_rate + p.housing.annual_maintenance_rate)
-            + p.housing.annual_insurance
-        ) * inf_f
+        cost = state.housing.annual_carrying_cost(state.home_price_today) * inf_f
         return cost, state.home_value, state.home_value, 0.0
 
     def _lifestyle(

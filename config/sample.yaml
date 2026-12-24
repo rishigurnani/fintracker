@@ -38,6 +38,7 @@ housing:
   annual_insurance: 2000
   annual_maintenance_rate: 0.01   # 1% of home value per year
   pmi_annual_rate: 0.005          # only charged while LTV > 80%
+  monthly_hoa: 0                  # HOA or condo fee on any home you own; an event can change it
   monthly_rent: 0                 # only used when is_renting: true
   annual_rent_increase_rate: 0.03
 
@@ -271,7 +272,7 @@ timeline_events:
   #   child_birth_year_override: -3   # negative = already born
 
   # Change a contribution or cost from a year on (also: partner_annual_401k_, annual_hsa_,
-  # annual_529_, annual_roth_ira_contribution, monthly_other_recurring, annual_life_insurance_premium):
+  # annual_529_, annual_roth_ira_contribution, monthly_other_recurring, annual_life_insurance_premium, monthly_hoa):
   # - year: 3
   #   description: "Raise 401k, travel more"
   #   annual_401k_contribution: 14820   # actual dollars, or 0.10 for 10% of pay

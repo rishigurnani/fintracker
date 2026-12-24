@@ -140,6 +140,7 @@ _HOUSING_SPEC = [
     ("annual_insurance", float, 2_000),
     ("annual_maintenance_rate", float, 0.01),
     ("pmi_annual_rate", float, 0.005),
+    ("monthly_hoa", float, 0),
     ("is_renting", bool, False),
     ("monthly_rent", float, 0),
     ("annual_rent_increase_rate", float, 0.03),

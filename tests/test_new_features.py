@@ -1538,6 +1538,7 @@ class TestExportFidelity:
                 annual_property_tax_rate=0.015,
                 annual_insurance=3_500,
                 annual_maintenance_rate=0.012,
+                monthly_hoa=80,
                 pmi_annual_rate=0.006,
                 is_renting=False,
                 monthly_rent=0.0,
