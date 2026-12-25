@@ -1044,7 +1044,7 @@ def _events_section(defaults) -> 'list[TimelineEvent]':
     default_n_events = len(loaded_events)
 
     n_events = st.sidebar.number_input(
-        "Number of events", min_value=0, max_value=15, value=default_n_events
+        "Number of events", min_value=0, value=default_n_events
     )
     events: list[TimelineEvent] = []
     for i in range(int(n_events)):
