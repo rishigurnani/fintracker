@@ -208,6 +208,7 @@ class LifestyleProfile:
     medical_auto_scale: bool = True
     medical_spouse_multiplier: float = 1.8   # family plan ~80% more than single
     medical_per_child_annual: float = 1_500  # paediatric OOP per child
+    child_medical_until_age: Optional[int] = None   # child's age when you stop paying it (None = never)
 
     # Insurance premiums (today's dollars, inflated yearly). These are the
     # recurring premiums a W-2 household actually pays out of take-home — the
@@ -268,6 +269,11 @@ class LifestyleProfile:
             + self.monthly_other_recurring * 12
             + self.annual_parent_care_cost
         )
+
+    def children_on_medical(self, birth_years: list[int], year: int) -> int:
+        """How many children you still pay medical costs for in ``year``."""
+        until = self.child_medical_until_age
+        return sum(until is None or year - born < until for born in birth_years)
 
     def scaled_medical_oop(self, is_married: bool, num_children: int) -> float:
         """Healthcare OOP scaled to current family size."""
@@ -767,6 +773,7 @@ EVENT_AMOUNTS = (
     "annual_401k_contribution", "partner_annual_401k_contribution", "annual_hsa_contribution",
     "annual_529_contribution", "annual_roth_ira_contribution", "annual_vacation",
     "monthly_other_recurring", "annual_life_insurance_premium", "monthly_hoa",
+    "annual_health_insurance_premium",
 )
 
 

@@ -157,6 +157,7 @@ _LIFESTYLE_SPEC = [
     ("medical_auto_scale", bool, True),
     ("medical_spouse_multiplier", float, 1.8),
     ("medical_per_child_annual", float, 1_500),
+    ("child_medical_until_age", _opt(int), None),
     ("annual_health_insurance_premium", float, 0),
     ("annual_disability_insurance_premium", float, 0),
     ("annual_life_insurance_premium", float, 0),

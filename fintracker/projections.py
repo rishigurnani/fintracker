@@ -1808,7 +1808,8 @@ class ProjectionEngine:
         age = self._age_in_year(year)
         med_mult = state.medical_cost_multiplier   # failsafe may cut healthcare costs
 
-        medical     = lif.scaled_medical_oop(state.is_married, state.num_children) * hc_f * med_mult
+        medical     = lif.scaled_medical_oop(
+            state.is_married, lif.children_on_medical(state.child_birth_years, year)) * hc_f * med_mult
         has_pets    = lif.pets_until_age is None or age is None or age < lif.pets_until_age
         pets        = state.num_pets * lif.annual_pet_cost * inf_f * has_pets
         vacation    = (state.vacation_override if state.vacation_override is not None

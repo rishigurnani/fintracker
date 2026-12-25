@@ -103,26 +103,26 @@ class FailsafeController:
             return self.pv_future_medical(state, year) / net_worth
         raise ValueError(f"Unknown failsafe metric: {metric!r}")
 
-    def _annual_medical_forecast(self, year: int, hc_f: float, is_married: bool,
-                                 num_children: int, working: bool) -> float:
+    def _annual_medical_forecast(self, state: "EngineState", year: int, hc_f: float, working: bool) -> float:
         """Anticipated healthcare cost for one future year (baseline, no cut).
 
         OOP + health premium (while working, pre-Medicare) + self-LTC (final years
         of life) + base Medicare (65+; IRMAA excluded as it is MAGI/path-dependent),
         all in year-``year`` nominal dollars via the healthcare factor ``hc_f``.
         """
-        lif = self._plan.lifestyle
+        lif = state.lifestyle   # as changed by timeline events
         rp = self._plan.retirement
         age = self._engine._age_in_year(year)
         medicare_age = rp.medicare_start_age if rp else 65
-        medical = lif.scaled_medical_oop(is_married, num_children) * hc_f
+        medical = lif.scaled_medical_oop(
+            state.is_married, lif.children_on_medical(state.child_birth_years, year)) * hc_f
         health = (lif.annual_health_insurance_premium * hc_f
                   if working and (age is None or age < medicare_age) else 0.0)
         # Forecast: gate LTC against the *planning* death (life expectancy), never a
         # realized Monte Carlo draw — the forecaster can't foresee an early death.
         self_ltc = (lif.annual_self_ltc_cost * hc_f
                     if self._engine._self_ltc_active(year, self._engine._death_year()) else 0.0)
-        enrolled = self._engine._medicare_enrolled(is_married, year)
+        enrolled = self._engine._medicare_enrolled(state.is_married, year)
         medicare = rp.annual_medicare_premium * hc_f * enrolled if enrolled else 0.0
         return medical + health + self_ltc + medicare
 
@@ -142,7 +142,8 @@ class FailsafeController:
         realized Monte Carlo death — that is the whole point: at 75 you budget for
         living to your planning age even in a path where you happen to die at 85.
         """
-        key = (year, state.is_working, state.is_married, state.num_children)
+        key = (year, state.is_working, state.is_married, state.num_children,
+               state.lifestyle.annual_health_insurance_premium)
         cached = self._pv_medical_cache.get(key)
         if cached is not None:
             return cached
@@ -159,8 +160,7 @@ class FailsafeController:
             hc_f_t = state.cumulative_healthcare_inflation * (1 + hc_rate) ** (t - year)
             age_t = self._engine._age_in_year(t)
             working_t = state.is_working and (retire_age is None or age_t is None or age_t < retire_age)
-            cost_t = self._annual_medical_forecast(t, hc_f_t, state.is_married,
-                                                   state.num_children, working_t)
+            cost_t = self._annual_medical_forecast(state, t, hc_f_t, working_t)
             total += cost_t / (1 + discount) ** (t - year)
         self._pv_medical_cache[key] = total
         return total

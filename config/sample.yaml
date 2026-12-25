@@ -54,6 +54,7 @@ lifestyle:
   medical_auto_scale: true        # scales on marriage + per-child
   medical_spouse_multiplier: 1.8  # family plan roughly 80% more than single
   medical_per_child_annual: 1500
+  # child_medical_until_age: 26     # child's age when you stop paying it; omit to pay for life
   # Insurance premiums you pay out of take-home (today's dollars, inflated).
   # health: your share of employer/marketplace premiums — applied while working
   #   and before Medicare age (RetirementProfile then models Medicare instead).

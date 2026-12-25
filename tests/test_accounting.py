@@ -20,7 +20,7 @@ from fintracker.constants import HSA_LIMIT_SINGLE, LIMIT_401K_CATCHUP
 from fintracker.models import (
     FilingStatus, State,
     IncomeProfile, HousingProfile, LifestyleProfile,
-    InvestmentProfile, StrategyToggles, FinancialPlan, TimelineEvent,
+    InvestmentProfile, RetirementProfile, StrategyToggles, FinancialPlan, TimelineEvent,
 )
 from fintracker.projections import ProjectionEngine
 from fintracker.mortgage import MortgageCalculator
@@ -1355,3 +1355,33 @@ class TestRealisticScenario:
             f"{min(negative, key=lambda s: s.brokerage_balance).year}. "
             f"Check maximize_401k semantics and current_brokerage_balance inclusion."
         )
+
+# ---------------------------------------------------------------------------
+# When children's medical costs stop, and premiums that change with an event
+# ---------------------------------------------------------------------------
+
+def _family_plan(until=None, events=()):
+    return make_plan(
+        lifestyle=zero_lifestyle(annual_medical_oop=1_000, medical_auto_scale=True, medical_spouse_multiplier=1.0,
+                                 medical_per_child_annual=500, child_medical_until_age=until,
+                                 annual_health_insurance_premium=4_000),
+        investments=investments(annual_healthcare_inflation_rate=0.0),
+        retirement=RetirementProfile(current_age=30, retirement_age=65, desired_annual_income=0),
+        timeline_events=[TimelineEvent(2, "Child", new_child=True), *events], projection_years=30)
+
+
+def test_child_medical_stops_at_the_age_you_set():
+    def oop(until):
+        return [s.annual_medical_oop for s in ProjectionEngine(_family_plan(until)).run_deterministic()]
+    assert oop(None) == [1_000] + [1_500] * 29                      # for life
+    assert oop(26) == [1_000] + [1_500] * 26 + [1_000] * 3          # born year 2, 26 in year 28
+
+
+def test_event_changes_the_health_premium_and_the_medical_forecast():
+    engine = ProjectionEngine(_family_plan(events=[
+        TimelineEvent(3, "Family plan", amounts={"annual_health_insurance_premium": 7_471.0})]))
+    states = [(st, engine._pv_future_medical(st, s.year), s) for st, s in engine.iter_years()]
+    assert [s.annual_insurance_premiums for _, _, s in states[:4]] == [4_000, 4_000, 7_471, 7_471]
+    plain = ProjectionEngine(_family_plan())
+    before = [plain._pv_future_medical(st, s.year) for st, s in plain.iter_years()]
+    assert states[3][1] > before[3]
