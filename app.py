@@ -30,6 +30,7 @@ from fintracker.strategies import StrategyEngine
 from fintracker.projections import ProjectionEngine, PENALTY_FREE_AGE
 from fintracker import config
 from fintracker.config import load_plan_or_sample, save_plan
+from fintracker.sensitivity import rank_inputs
 from fintracker.timeline import plan_notices, resolve_plan, year_label
 
 # ─────────────────────────────────────────────────────────────
@@ -2388,6 +2389,39 @@ def _tab_monte_carlo(plan, snapshots, projection_engine) -> None:
     col_prob2.metric("Simulations Run", f"{mc.num_simulations:,}")
 
 
+def _sensitivity_row(plan, r) -> dict:
+    scale = 100 if _PERCENT.search(r["name"]) else 1
+
+    def shown(value):
+        if r["name"] == "year":
+            return year_label(plan, value)
+        return f"{value * scale:,.6g}" if type(value) in (int, float) else str(value)
+    low, high = (round(o * scale, 6) for o in r["options"]) if r["editable"] else (None, None)
+    where = r["where"].replace("_", " ")
+    return {"Input": f"{where[:1].upper()}{where[1:]}: {_label(r['name'])}", "Type": r["kind"],
+            "Now": "Currently $0" if r["editable"] and not r["now"] else shown(r["now"]), "Low": low, "High": high,
+            "Worst → best": f"{shown(r['worst'])} → {shown(r['best'])}", "Swing": fmt_dollar(r["swing"])}
+
+
+def _tab_sensitivity() -> None:
+    plan = st.session_state["loaded_plan"]   # as entered, before resolve_plan
+    st.caption("How far final net worth, in today's dollars, moves when one input changes and the rest stay put. "
+               "Edit a Low or High to re-rank; use Export Config to keep it.")
+    rows = rank_inputs(plan)
+    table = pd.DataFrame([_sensitivity_row(plan, r) for r in rows], index=range(1, len(rows) + 1))
+    # A key per set of ranges: old edits must not land on other rows after re-ranking.
+    edited = st.data_editor(table, width="stretch", key=f"ranges {plan.ranges}",
+                            disabled=[c for c in table if c not in ("Low", "High")])
+    bounds = ["Low", "High"]
+    for i in table.index[(edited[bounds] != table[bounds]).any(axis=1) & edited[bounds].notna().all(axis=1)]:
+        r = rows[i - 1]
+        if r["editable"]:
+            scale = 100 if _PERCENT.search(r["name"]) else 1
+            plan.ranges = {**plan.ranges, f"{r['where']}: {r['name']}": [
+                round(float(v) / scale, 8) for v in edited.loc[i, bounds]]}
+            st.rerun()
+
+
 def render_dashboard(plan: FinancialPlan) -> None:
     # ── Single source of truth ────────────────────────────────────────────────
     # All financial figures flow from one place:
@@ -2498,6 +2532,7 @@ def render_dashboard(plan: FinancialPlan) -> None:
         "💰 Cash Flow":     lambda: _tab_cash_flow(plan=plan, tax_result=tax_result, monthly_housing=monthly_housing, monthly_lifestyle=monthly_lifestyle, monthly_breathing=monthly_breathing, mortgage_calc=mortgage_calc),
         "🏠 Mortgage":      lambda: _tab_mortgage(plan=plan, mortgage_calc=mortgage_calc),
         "🎯 Tax Strategies": lambda: _tab_tax(plan=plan, snapshots=snapshots, strategy_result=strategy_result, yr1=yr1, tax_result=tax_result, marginal_rate=marginal_rate),
+        "⚖️ Sensitivity":   _tab_sensitivity,
         "📝 Notes":         lambda: st.markdown(plan.notes or "_No notes yet. Add a `notes:` entry to your YAML config._"),
     }
     labels = list(tab_renderers)

@@ -468,6 +468,7 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
         car=_dict_to_car(d["car"]) if "car" in d else None,
         business=_build(BusinessProfile, d["business"], _BUSINESS_SPEC) if "business" in d else None,
         notes=str(d.get("notes") or ""),
+        ranges=d.get("ranges") or {},
         deadlines={key: _deadline(v) for key, v in (d.get("deadlines") or {}).items()},
     )
     fill_derived(plan)
@@ -578,6 +579,8 @@ def _plan_to_dict(plan: FinancialPlan) -> dict:
 
     if plan.notes:
         d["notes"] = plan.notes
+    if plan.ranges:
+        d["ranges"] = plan.ranges
     if plan.deadlines:
         d["deadlines"] = {key: asdict(v) for key, v in plan.deadlines.items()}
     if plan.retirement:

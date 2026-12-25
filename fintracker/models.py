@@ -917,6 +917,7 @@ class FinancialPlan:
     business: Optional[BusinessProfile]  = None
     notes:    str = ""  # freeform text (markdown) shown in the app's Notes tab
     deadlines: dict[str, Deadline] = field(default_factory=dict)   # by decision key, see decisions.py
+    ranges:   dict[str, list] = field(default_factory=dict)   # your [low, high] by input, see sensitivity.py
     birthday: Optional[date] = None
     partner_birthday: Optional[date] = None
     # Locked: Year 1 of every year field is reference_year. Floating: it is this
