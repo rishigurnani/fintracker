@@ -1132,6 +1132,7 @@ class ProjectionEngine:
 
         # --- Contributions & tax ---
         hsa, k401, partner_k401, r529, employer_match = self._contributions(state, year)
+        deferrals = k401 + partner_k401     # both come off taxable income
         biz_net, biz_se_tax, biz_equity, biz_solo_401k, biz_taxable = self._business(state, year, inf_f)
         # Itemizable deductions (mortgage interest + SALT) — the engine takes the
         # larger of these and the standard deduction. Shared by the income-tax and
@@ -1140,7 +1141,7 @@ class ProjectionEngine:
         # Taxable SS + RMD: ordinary income stacked on wages in the brackets, no FICA (as business profit).
         extra_ordinary = biz_taxable + state.retirement_ordinary
         tax, aotc, tax_breakdown = self._tax_and_credits(
-            state, year, hsa, k401, r529, inf_f, deductions,
+            state, year, hsa, deferrals, r529, inf_f, deductions,
             business_taxable_income=extra_ordinary)
 
         # Roth IRA contribution (post-tax — no deduction, reduces net income).
@@ -1186,7 +1187,7 @@ class ProjectionEngine:
         # so a gain in a low-income year is taxed lightly and a large lumpy gain
         # reaches 20% automatically — no hand-set flat rate. (The flat
         # capital_gains_tax_rate now only feeds the retirement-readiness haircut.)
-        tmp_inc, tmp_inv = self._tax_profiles(state, hsa, k401, r529)
+        tmp_inc, tmp_inv = self._tax_profiles(state, hsa, deferrals, r529)
 
         # Brokerage tax drag: a taxable account throws off dividends every year that
         # are taxed as paid — unlike a 401k. Model a dividend yield on the start-of-
@@ -1265,7 +1266,7 @@ class ProjectionEngine:
         )
         if self._is_penalty_free(year):  # bracket rate over the band a 401k draw for this deficit fills
             step = max(-base_breathing_room, 1_000 * inf_f)
-            state.wd_tax_rate = (self._tax_and_credits(state, year, hsa, k401, r529, inf_f, deductions,
+            state.wd_tax_rate = (self._tax_and_credits(state, year, hsa, deferrals, r529, inf_f, deductions,
                                  business_taxable_income=extra_ordinary + step)[0] - tax) / step
 
         # Medicare + IRMAA (65+) is a healthcare cost folded into the lifestyle

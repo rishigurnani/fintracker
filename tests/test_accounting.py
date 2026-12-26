@@ -1217,6 +1217,17 @@ class TestDualIncome:
             projection_years=years,
         )
 
+    def test_partner_401k_lowers_taxes_like_the_primarys(self):
+        def year1(yours, partners):
+            plan = self._dual_plan(150_000, 150_000, 0.0, 0.0, k401_partner=partners)
+            plan.investments.annual_401k_contribution = yours
+            plan.strategies.maximize_401k = True
+            return ProjectionEngine(plan).run_deterministic()[0]
+        none, partners = year1(0, 0), year1(0, 10_000)
+        assert partners.annual_federal_tax < none.annual_federal_tax
+        assert partners.annual_tax_total == pytest.approx(year1(10_000, 0).annual_tax_total)
+        assert partners.annual_fica_tax == pytest.approx(none.annual_fica_tax)   # deferrals still owe payroll tax
+
     def test_combined_income_is_sum(self):
         s = ProjectionEngine(
             self._dual_plan(180_000, 120_000, 0.0, 0.0)

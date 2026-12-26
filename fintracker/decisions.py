@@ -186,7 +186,7 @@ def _yearly(y: _Year) -> Iterator[Decision]:
                        + (f". Your employer adds {_usd(match)}" if match else ""), paycheck)
     if partner_k401:
         yield Decision("yearly", "401k_partner", f"Contribute {_usd(partner_k401)} to your partner's 401(k)",
-                       deadline=paycheck)
+                       f"{partner_k401 / state.income_partner:.1%} of their pay", paycheck)
     if hsa:
         yield Decision("yearly", "hsa", f"Contribute {_usd(hsa)} to your HSA",
                        deadline=y.by_tax_day("Last day for it to count toward this tax year. "

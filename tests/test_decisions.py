@@ -48,6 +48,15 @@ def test_401k_share_of_pay_shows_as_dollars_and_an_event_as_a_percentage():
         "Set annual 401k contribution to 7.5% of pay. Set partner annual 401k contribution to $0")
 
 
+def test_partner_401k_shows_only_in_years_they_work():
+    found = _by_id(_plan(
+        investments=investments(partner_annual_401k_contribution=0.06),
+        timeline_events=[TimelineEvent(2, "Starts", partner_income_change=100_000),
+                         TimelineEvent(3, "Stops", partner_stop_working=True)]))
+    assert found["2027/401k_partner"].detail == "6.0% of their pay"
+    assert "2026/401k_partner" not in found and "2028/401k_partner" not in found
+
+
 def test_retirement_rolls_the_pension_and_ends_401k_contributions():
     found = _by_id(_plan())
     assert {"2031/retire", "2031/pension_rollover", "2031/medicare", "2030/401k"} <= found.keys()
