@@ -585,6 +585,10 @@ def _investments_section(defaults) -> InvestmentProfile:
     retirement_bal = st.sidebar.number_input(
         "Current Retirement Balance  (current)", min_value=0, max_value=10_000_000,
         value=_wd(d_inv, "current_retirement_balance", 0, int), step=5_000,
+        help="Pre-tax retirement accounts, you and partner combined: traditional 401k/403b, "
+             "traditional/rollover IRA, and vested employer match. Taxed as income on withdrawal. "
+             "Excludes Roth IRA, brokerage, pension, and cash (entered separately), plus HSA and "
+             "529 (under More settings).",
     )
     brokerage_bal = st.sidebar.number_input(
         "Current Brokerage / Taxable Balance  (current)", min_value=0, max_value=10_000_000,

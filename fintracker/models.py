@@ -416,13 +416,6 @@ class InvestmentProfile:
     salary_growth_peak_age: int = 55
     salary_real_decline_rate: float = 0.0
 
-    # Long-term capital-gains tax rate on taxable brokerage gains. Applied when
-    # gains are realized (any brokerage drawdown) and to remaining unrealized gains
-    # at retirement. US long-term rates are 0/15/20% by income (+3.8% NIIT for high
-    # earners); 15% is typical. Defaults to 0% (off) for backward compatibility.
-    # Falls back to RetirementProfile.capital_gains_tax_rate when left at 0.
-    capital_gains_tax_rate: float = 0.0
-
     # Annual dividend/distribution yield on the taxable brokerage. Unlike a 401k,
     # a taxable account throws off dividends every year that are taxed as they are
     # paid (a real drag on compounding). The model reinvests the dividend — it is
@@ -430,13 +423,6 @@ class InvestmentProfile:
     # the qualified-dividend (LTCG) rate + state. ~2% is a typical broad-market
     # yield; set to 0 to disable the drag.
     taxable_dividend_yield: float = 0.02
-
-    # Effective cap-gains rate applied to the *remaining unrealized* gains in the
-    # retirement-readiness haircut. SIMPLIFIED ASSUMPTION: a retiree draws the
-    # brokerage down gradually and often lands in the 0%/15% LTCG bracket, so this
-    # is typically lower than the working-years rate above (e.g. 0.0 or 0.075).
-    # When None, the haircut falls back to capital_gains_tax_rate (no discount).
-    retirement_capital_gains_tax_rate: Optional[float] = None
 
     # Projection behaviour — whether surplus breathing room is swept into
     # brokerage (earns market return) or left as uninvested cash (0% return).
@@ -558,7 +544,7 @@ class RetirementProfile:
     # Defaults to 0% (no tax adjustment) for backward compatibility.
     # Typical values: 401k ~22-32% (ordinary income); brokerage ~15-20% (cap gains).
     retirement_withdrawal_tax_rate: float = 0.0   # readiness haircut on 401k/IRA (sim uses brackets)
-    capital_gains_tax_rate: float = 0.0           # applied to brokerage balance
+    capital_gains_tax_rate: float = 0.0           # readiness haircut on brokerage gains (sim uses brackets)
 
     # Medicare — modelled as a recurring healthcare cost once each of you reaches
     # medicare_start_age. annual_medicare_premium is the base Part B + Part D

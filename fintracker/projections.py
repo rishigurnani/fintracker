@@ -756,9 +756,8 @@ class ProjectionEngine:
         # Both tax rates default to 0% for backward compatibility.
         r401k_tax = (withdrawal_tax_rate if withdrawal_tax_rate is not None
                      else rp.retirement_withdrawal_tax_rate)
-        # Retirement haircut uses the (typically lower) retirement drawdown rate.
         cap_gains  = (capital_gains_rate if capital_gains_rate is not None
-                      else self._retirement_cap_gains_rate())
+                      else rp.capital_gains_tax_rate)
         projected_pretax = snap.investable_assets
         projected = (
             # 401k/IRA: entire balance is ordinary income on withdrawal.
@@ -1186,7 +1185,7 @@ class ProjectionEngine:
         # real 0/15/20% LTCG brackets stacked on this year's ordinary taxable income,
         # so a gain in a low-income year is taxed lightly and a large lumpy gain
         # reaches 20% automatically — no hand-set flat rate. (The flat
-        # capital_gains_tax_rate now only feeds the retirement-readiness haircut.)
+        # RetirementProfile.capital_gains_tax_rate only feeds the retirement-readiness haircut.)
         tmp_inc, tmp_inv = self._tax_profiles(state, hsa, deferrals, r529)
 
         # Brokerage tax drag: a taxable account throws off dividends every year that
@@ -1587,26 +1586,6 @@ class ProjectionEngine:
         configured = self._plan.strategies.retirement_withdrawal_order
         base = configured if configured else self._default_retirement_order()
         return _complete_order(base, WITHDRAWAL_SOURCES)
-
-    def _cap_gains_rate(self) -> float:
-        """Long-term capital-gains rate: InvestmentProfile first, with
-        RetirementProfile.capital_gains_tax_rate as a backward-compatible fallback."""
-        rate = self._plan.investments.capital_gains_tax_rate
-        if rate:
-            return rate
-        rp = self._plan.retirement
-        return rp.capital_gains_tax_rate if rp else 0.0
-
-    def _retirement_cap_gains_rate(self) -> float:
-        """Effective cap-gains rate for the retirement-readiness haircut on the
-        *remaining unrealized* gains.
-
-        SIMPLIFIED ASSUMPTION: a retiree draws the brokerage down gradually and
-        often sits in the 0%/15% LTCG bracket, so this can be set lower than the
-        working-years rate. Falls back to the accumulation rate when unset.
-        """
-        rate = self._plan.investments.retirement_capital_gains_tax_rate
-        return rate if rate is not None else self._cap_gains_rate()
 
     def _contributions(
         self, state: EngineState, year: int

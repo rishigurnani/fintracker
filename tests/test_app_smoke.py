@@ -244,7 +244,7 @@ def test_unusual_values_survive_their_section():
     plan = _full_plan(car=CarProfile(replace_every_years=9, loan_term_years=8, num_cars=4),
                       lifestyle=zero_lifestyle(childcare_profile=ChildcareProfile(phases), annual_pet_cost=700.0),
                       strategies=StrategyToggles(retirement_withdrawal_order=["brokerage", "retirement_401k"]),
-                      investments=investments(capital_gains_tax_rate=0.15, salary_growth_peak_age=50))
+                      investments=investments(taxable_dividend_yield=0.03, salary_growth_peak_age=50))
     at = _open(plan, "🚗 Car")
     for section in ("🌿 Lifestyle", "🎯 Strategies", "📊 Investments"):
         at.sidebar.radio[0].set_value(section).run()
@@ -253,4 +253,4 @@ def test_unusual_values_survive_their_section():
     assert (saved.car.replace_every_years, saved.car.loan_term_years, saved.car.num_cars) == (9, 8, 4)
     assert saved.lifestyle.childcare_profile.phases == phases and saved.lifestyle.annual_pet_cost == 700
     assert saved.strategies.retirement_withdrawal_order == ["brokerage", "retirement_401k"]
-    assert (saved.investments.capital_gains_tax_rate, saved.investments.salary_growth_peak_age) == (0.15, 50)
+    assert (saved.investments.taxable_dividend_yield, saved.investments.salary_growth_peak_age) == (0.03, 50)

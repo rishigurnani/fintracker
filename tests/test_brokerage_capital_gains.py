@@ -15,7 +15,7 @@ from fintracker.projections import ProjectionEngine, _after_tax_value
 from tests.builders import make_plan, investments, zero_lifestyle
 
 
-def _sale_plan(cap_gains_inv=0.20, cap_gains_ret=0.0, income=0):
+def _sale_plan(income=0):
     """Brokerage starts at 100k basis, grows 10%/yr; a 55k expense in year 2 forces
     a sale of exactly half the account (worth 110k with 10k of gains by then).
 
@@ -25,15 +25,13 @@ def _sale_plan(cap_gains_inv=0.20, cap_gains_ret=0.0, income=0):
         income=IncomeProfile(income, FilingStatus.SINGLE, State.TEXAS),
         lifestyle=zero_lifestyle(),
         investments=investments(current_liquid_cash=0, current_brokerage_balance=100_000,
-                                annual_market_return=0.10,
-                                capital_gains_tax_rate=cap_gains_inv),
+                                annual_market_return=0.10),
         strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
         timeline_events=[TimelineEvent(year=2, description="Sell to fund expense",
                                        extra_one_time_expense=55_000)],
         projection_years=3,
         retirement=RetirementProfile(current_age=62, retirement_age=65,
-                                     desired_annual_income=40_000,
-                                     capital_gains_tax_rate=cap_gains_ret),
+                                     desired_annual_income=40_000),
     )
 
 
@@ -112,21 +110,6 @@ class TestCapitalGainsAtRetirement:
         rr = ProjectionEngine(plan).compute_retirement_readiness(capital_gains_rate=0.50)
         # $10k gain × 50% = $5k tax → $105k.
         assert rr.projected_balance_at_retirement == pytest.approx(105_000, abs=1)
-
-    def test_lower_retirement_rate_shrinks_the_haircut(self):
-        # Accumulation rate 20%, but the retirement drawdown rate is set to 0% —
-        # the remaining $10k of unrealized gains is untaxed at the haircut.
-        plan = _isolated_brokerage_plan(start=100_000, mkt=0.10, years=1, cap_gains=0.20)
-        plan.investments.retirement_capital_gains_tax_rate = 0.0
-        rr = ProjectionEngine(plan).compute_retirement_readiness()
-        assert rr.projected_balance_at_retirement == pytest.approx(110_000, abs=1)
-
-    def test_retirement_rate_defaults_to_accumulation_rate(self):
-        # Unset (None) → haircut uses the accumulation rate, i.e. 20% on $10k → $108k.
-        plan = _isolated_brokerage_plan(start=100_000, mkt=0.10, years=1, cap_gains=0.20)
-        assert plan.investments.retirement_capital_gains_tax_rate is None
-        rr = ProjectionEngine(plan).compute_retirement_readiness()
-        assert rr.projected_balance_at_retirement == pytest.approx(108_000, abs=1)
 
 
 class TestPayAsYouGoRealization:

@@ -17,15 +17,14 @@ from fintracker.projections import ProjectionEngine
 from tests.builders import make_plan, investments, zero_lifestyle
 
 
-def _home_sale_plan(filing_status, appreciation, cap_gains=0.20, basis=400_000, income=100_000):
+def _home_sale_plan(filing_status, appreciation, basis=400_000, income=100_000):
     """Owns a `basis` home outright, sells and downsizes in year 10."""
     return make_plan(
         income=IncomeProfile(income, filing_status, State.TEXAS),
         housing=HousingProfile(basis, basis, 0.0),           # owned, cash, no mortgage
         lifestyle=zero_lifestyle(),
         investments=investments(current_liquid_cash=800_000, current_brokerage_balance=0,
-                                annual_market_return=0.0, annual_home_appreciation_rate=appreciation,
-                                capital_gains_tax_rate=cap_gains),
+                                annual_market_return=0.0, annual_home_appreciation_rate=appreciation),
         strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
         timeline_events=[TimelineEvent(year=10, description="downsize", buy_home=True,
                                        new_home_price=100_000, new_home_down_payment=100_000,
