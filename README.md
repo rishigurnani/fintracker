@@ -90,7 +90,7 @@ deadlines:
   hsa: {date: 2027-03-01}                         # yearly: repeats every March 1
 ```
 
-One-time keys: `car_1`, `car_2`, `kid_car_1`, `business_start`, `business_sale`, `wedding`, `pets`, `retire`, `pension_rollover`, `medicare`, `social_security` (add `_partner` to the last two for your partner).
+One-time keys: `car_1`, `car_2`, `kid_car_1`, `business_start`, `business_sale`, `wedding`, `pets`, `beneficiaries`, `homestead`, `retire`, `pension_rollover`, `medicare`, `social_security` (add `_partner` to the last two for your partner).
 Yearly keys: `401k`, `401k_partner`, `hsa`, `roth_ira`, `529`, `solo_401k`, `sep_ira`, `brokerage`, `wedding_fund`, `surplus`, `rmd`, `roth_conversion`.
 Timeline events carry their own `deadline`. For a to-do with no effect on your finances, add an event with only `year`, `description` and `deadline`.
 

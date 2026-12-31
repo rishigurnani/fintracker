@@ -8,7 +8,7 @@ import yaml
 from fintracker.config import _dict_to_plan, _plan_to_dict
 from fintracker.decisions import _medicare_deadline, carried_over, own_tasks, plan_decisions, unused_deadlines
 from fintracker.models import (
-    CarProfile, Deadline, Failsafe, FailsafeAction, FailsafeCondition, LifestyleProfile, RetirementProfile, TimelineEvent,
+    CarProfile, Deadline, Failsafe, FailsafeAction, FailsafeCondition, LifestyleProfile, RetirementProfile, State, TimelineEvent,
 )
 from tests.builders import investments, make_plan
 
@@ -34,6 +34,7 @@ def test_events_purchases_and_contributions_land_in_their_calendar_year():
     found = _by_id(_plan())
     assert found["2027/Wed"].detail == "Spend at most $1,030"
     assert found["2027/Wed"].deadline.date == date(2027, 12, 31)      # legal date for marriage
+    assert [i for i in found if "beneficiaries" in i] == ["2027/beneficiaries"]
     assert "$20,600" in found["2027/car_1"].title and "2026/car_1" not in found
     assert found["2026/401k"].deadline.date == date(2026, 12, 31)
 
@@ -55,6 +56,17 @@ def test_partner_401k_shows_only_in_years_they_work():
                          TimelineEvent(3, "Stops", partner_stop_working=True)]))
     assert found["2027/401k_partner"].detail == "6.0% of their pay"
     assert "2026/401k_partner" not in found and "2028/401k_partner" not in found
+
+
+def test_homestead_exemption_is_due_the_april_after_a_georgia_home_purchase():
+    plan = _plan(timeline_events=[TimelineEvent(2, "Buy", buy_home=True, new_home_price=300_000, new_home_down_payment=60_000)])
+    plan.income.state = State.GEORGIA
+    for today in (IN_2026, date(2028, 2, 1)):       # also once the purchase is in the past
+        found = _by_id(plan, today)
+        assert found["2028/homestead"].deadline.date == date(2028, 4, 1)
+        assert "2027/homestead" not in found and "2029/homestead" not in found
+    plan.income.state = State.TEXAS
+    assert "2028/homestead" not in _by_id(plan)
 
 
 def test_retirement_rolls_the_pension_and_ends_401k_contributions():

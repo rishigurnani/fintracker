@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Iterator, NamedTuple, Optional
 
-from fintracker.models import Deadline, FailsafeAction, FailsafeCondition, FinancialPlan, TimelineEvent
+from fintracker.models import Deadline, FailsafeAction, FailsafeCondition, FinancialPlan, State, TimelineEvent
 from fintracker.projections import EngineState, ProjectionEngine, YearlySnapshot
 from fintracker.timeline import resolve_plan
 
@@ -132,6 +132,14 @@ def _once(y: _Year) -> Iterator[Decision]:
         if ev.marriage and deadline is None:
             deadline = y.by_dec_31("Being married on December 31 gets you joint tax brackets for the whole year.")
         yield Decision("once", ev.description, ev.description, _event_detail(ev, y), deadline)
+        if ev.marriage:
+            yield Decision("once", "beneficiaries", "Review beneficiaries on your 401(k), pension and brokerage",
+                           "After the wedding. These usually go to whoever is named on the account, even if a will says otherwise")
+    if plan.income.state == State.GEORGIA and any(ev.buy_home for ev in plan.events_for_year(year - 1)):
+        yield Decision("once", "homestead", "Apply for the homestead exemption with your county",
+                       "Lowers property tax on the home you live in. Apply once per home",
+                       Deadline(date(y.calendar, 4, 1), "Georgia's cutoff to lower this year's property tax, "
+                                                        "if you owned and lived in the home on January 1."))
 
     car = plan.car
     for i, c in enumerate(state.cars, 1):
