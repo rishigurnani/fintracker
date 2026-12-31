@@ -522,8 +522,7 @@ class RetirementReadiness:
     """Result of the retirement readiness analysis."""
     years_to_retirement: int
     retirement_year: int
-    projected_balance_at_retirement: float        # tax-adjusted after-tax value
-    projected_balance_pretax: float               # raw sum before tax haircut
+    projected_balance_at_retirement: float        # all investable assets, before tax
     required_balance: float
     on_track: bool
     funded_pct: float
@@ -551,30 +550,19 @@ def _legacy_car_down(car) -> float:
     return car.down_payment * car.num_cars
 
 
-def _after_tax_value(balance: float, taxable_base: float, rate: float) -> float:
-    """Account value after a withdrawal tax that applies only to `taxable_base`.
-
-    Making the taxable base explicit keeps each account honest: a 401k's whole
-    balance is ordinary income (base == balance), whereas a taxable brokerage is
-    taxed only on its gains (base == gains, not the full balance).
-    """
-    return balance - taxable_base * rate
-
-
 def _social_security_income(annual_benefit: float, age, claim_age: int,
-                            inflation_factor: float, tax_rate: float) -> float:
-    """Nominal, after-tax Social Security for ONE person of ``age``.
+                            inflation_factor: float) -> float:
+    """Nominal, pre-tax Social Security for ONE person of ``age``.
 
     Returns 0 before ``claim_age``; otherwise grows the today's-dollars
-    ``annual_benefit`` to nominal by ``inflation_factor`` and haircuts it by tax
-    on the taxable share (up to 85%; ``tax_rate`` 0 → untaxed). Person-agnostic so
+    ``annual_benefit`` to nominal by ``inflation_factor``. Person-agnostic so
     the same primitive serves both the primary and the partner — the household
     roll-up (and the shared use by the sim and the readiness gauge) lives in
     :meth:`ProjectionEngine._social_security_for_year`.
     """
     if annual_benefit <= 0 or age is None or age < claim_age:
         return 0.0
-    return annual_benefit * inflation_factor * (1.0 - _SS_TAXABLE_FRACTION * tax_rate)
+    return annual_benefit * inflation_factor
 
 
 def _pay_loan_year(loan: dict, annual_rate: float, term_years: int) -> float:
@@ -715,23 +703,16 @@ class ProjectionEngine:
     def compute_retirement_readiness(
         self,
         snapshots: Optional[list[YearlySnapshot]] = None,
-        withdrawal_tax_rate: Optional[float] = None,
-        capital_gains_rate: Optional[float] = None,
     ) -> Optional[RetirementReadiness]:
-        """
-        withdrawal_tax_rate and capital_gains_rate override the values in
-        RetirementProfile when provided — avoids rebuilding a new ProjectionEngine
-        just to display after-tax retirement readiness in the UI.
-        """
         """
         Returns None when no RetirementProfile is configured.
 
         Required balance = the present value of the ACTUAL projected cost of life
         after retirement. For every retirement year we take the real modelled
-        outflow (housing + lifestyle + car) net of Social Security, then discount
+        outflow (housing + lifestyle + car + taxes) net of Social Security, then discount
         it back to the retirement year at ``expected_post_retirement_return``:
 
-            required = Σ_t  max(0, cost_t - ss_t) / (1 + r)^(t - retirement_year)
+            required = Σ_t  max(0, cost_t + tax_t - ss_t) / (1 + r)^(t - retirement_year)
 
         This tracks the true, non-flat cost curve — mortgage payoff, the spending
         smile, healthcare inflation, and end-of-life care all flow through — rather
@@ -750,40 +731,23 @@ class ProjectionEngine:
         # Projected balance = all investable assets at retirement year
         # (same pool used by the Retirement Readiness panel — single source of truth)
         snap = next((s for s in snapshots if s.year == years_to_ret), snapshots[-1])
-        # Apply post-retirement withdrawal taxes to get the after-tax spendable value.
-        # Roth and HSA are tax-free; 401k/IRA are taxed at ordinary income rates;
-        # brokerage is taxed at capital gains rates on withdrawal.
-        # Both tax rates default to 0% for backward compatibility.
-        r401k_tax = (withdrawal_tax_rate if withdrawal_tax_rate is not None
-                     else rp.retirement_withdrawal_tax_rate)
-        cap_gains  = (capital_gains_rate if capital_gains_rate is not None
-                      else rp.capital_gains_tax_rate)
-        projected_pretax = snap.investable_assets
-        projected = (
-            # 401k/IRA: entire balance is ordinary income on withdrawal.
-            _after_tax_value(snap.retirement_balance + snap.pension_balance,
-                             snap.retirement_balance + snap.pension_balance, r401k_tax)
-            + snap.hsa_balance                           # HSA: tax-free (medical)
-            + snap.roth_ira_balance                      # Roth: fully tax-free
-            # Brokerage: capital gains apply to the gains only, not the cost basis.
-            + _after_tax_value(snap.brokerage_balance, snap.brokerage_gains, cap_gains)
-            + snap.uninvested_cash + snap.cash_buffer    # Cash: already post-tax
-        )
+        projected = snap.investable_assets
 
         # Required nest egg = PV of the ACTUAL projected cost of life after
-        # retirement (housing + lifestyle + car each year), net of Social Security,
+        # retirement (housing + lifestyle + car + taxes each year), net of Social Security,
         # discounted back to the retirement year at the post-retirement return.
         r, g, n = rp.expected_post_retirement_return, inflation, rp.years_in_retirement
         retirement_snaps = [s for s in snapshots if s.year > years_to_ret]
         required = 0.0
         for s in retirement_snaps:
             # Same SS definition the year-by-year sim uses (household, claim-age
-            # gated, inflation-grown, taxed on up to 85%) — one source of truth so
-            # the gauge and the projection/Monte Carlo can never disagree.
+            # gated, inflation-grown; its tax is in annual_tax_total) — one source of
+            # truth so the gauge and the projection/Monte Carlo can never disagree.
             ss_t     = self._social_security_for_year(
-                s.year, (1 + inflation) ** (s.year - 1), r401k_tax)
+                s.year, (1 + inflation) ** (s.year - 1))
             cost_t   = (s.annual_housing_cost + s.annual_lifestyle_cost
-                        + s.annual_car_operating_cost)
+                        + s.annual_car_operating_cost + s.annual_tax_total
+                        + s.annual_capital_gains_tax + s.annual_retirement_withdrawal_tax)
             net_need = max(0.0, cost_t - ss_t)
             required += net_need / (1 + r) ** (s.year - years_to_ret)
 
@@ -793,7 +757,7 @@ class ProjectionEngine:
                                      + first_ret.annual_lifestyle_cost
                                      + first_ret.annual_car_operating_cost)
         ss_primary, ss_partner = self._ss_split_for_year(
-            years_to_ret + 1, (1 + inflation) ** years_to_ret, r401k_tax)
+            years_to_ret + 1, (1 + inflation) ** years_to_ret)
         ss_nominal = ss_primary + ss_partner
 
         funded_pct  = projected / required if required > 0 else math.inf
@@ -812,7 +776,6 @@ class ProjectionEngine:
             years_to_retirement=years_to_ret,
             retirement_year=snap.year,
             projected_balance_at_retirement=projected,
-            projected_balance_pretax=projected_pretax,
             required_balance=required,
             on_track=projected >= required,
             funded_pct=funded_pct,
@@ -1184,8 +1147,7 @@ class ProjectionEngine:
         # sold to fund purchases — accrued in realized_gains_ytd). Taxed through the
         # real 0/15/20% LTCG brackets stacked on this year's ordinary taxable income,
         # so a gain in a low-income year is taxed lightly and a large lumpy gain
-        # reaches 20% automatically — no hand-set flat rate. (The flat
-        # RetirementProfile.capital_gains_tax_rate only feeds the retirement-readiness haircut.)
+        # reaches 20% automatically — no hand-set flat rate.
         tmp_inc, tmp_inv = self._tax_profiles(state, hsa, deferrals, r529)
 
         # Brokerage tax drag: a taxable account throws off dividends every year that
@@ -1245,7 +1207,7 @@ class ProjectionEngine:
         # (nominal, gross: its tax is in `tax` above), so it reduces what the
         # portfolio must cover — flowing through the year-by-year sim (and thus the
         # Monte Carlo), grown by the realized inflation path (its COLA).
-        ss_income = self._social_security_for_year(year, inf_f, 0.0)
+        ss_income = self._social_security_for_year(year, inf_f)
 
         # Breathing room excluding Medicare (which depends on MAGI, resolved below).
         # The HSA-funded slice of medical is added back: it is paid from the HSA,
@@ -1396,12 +1358,12 @@ class ProjectionEngine:
         ages = [self._age_in_year(year, partner) for partner in (False, True)[:1 + is_married]]
         return sum(age is not None and age >= self._plan.retirement.medicare_start_age for age in ages)
 
-    def _ss_split_for_year(self, year: int, inflation_factor: float, tax_rate: float) -> tuple[float, float]:
-        """``(primary, partner)`` nominal after-tax Social Security for ``year``.
+    def _ss_split_for_year(self, year: int, inflation_factor: float) -> tuple[float, float]:
+        """``(primary, partner)`` nominal pre-tax Social Security for ``year``.
 
         Each person is gated by their own age and claim age (the partner's age
         defaults to the primary's when ``partner_current_age`` is unset), then
-        grown/taxed by the shared :func:`_social_security_income`. The dollar
+        grown by the shared :func:`_social_security_income`. The dollar
         benefits are auto-estimated at config load (see ``config._auto_estimate_ss``).
         """
         rp = self._plan.retirement
@@ -1409,15 +1371,15 @@ class ProjectionEngine:
             return 0.0, 0.0
         primary = _social_security_income(
             rp.estimated_social_security_annual, self._age_in_year(year),
-            rp.social_security_claim_age or rp.retirement_age, inflation_factor, tax_rate)
+            rp.social_security_claim_age or rp.retirement_age, inflation_factor)
         partner = _social_security_income(
             rp.partner_social_security_annual, self._age_in_year(year, partner=True),
-            rp.partner_social_security_claim_age or rp.retirement_age, inflation_factor, tax_rate)
+            rp.partner_social_security_claim_age or rp.retirement_age, inflation_factor)
         return primary, partner
 
-    def _social_security_for_year(self, year: int, inflation_factor: float, tax_rate: float) -> float:
+    def _social_security_for_year(self, year: int, inflation_factor: float) -> float:
         """Household (primary + partner) SS — shared by the sim and the readiness gauge."""
-        primary, partner = self._ss_split_for_year(year, inflation_factor, tax_rate)
+        primary, partner = self._ss_split_for_year(year, inflation_factor)
         return primary + partner
 
     def _retirement_distributions(self, state: EngineState, year: int) -> None:
@@ -1426,7 +1388,7 @@ class ProjectionEngine:
         age = self._age_in_year(year)
         idx = None if age is None or age < RMD_START_AGE else min(age - RMD_START_AGE, len(RMD_DIVISORS) - 1)
         state.rmd = max(0.0, state.retirement_balance) / RMD_DIVISORS[idx] if idx is not None else 0.0
-        taxable_ss = _SS_TAXABLE_FRACTION * self._social_security_for_year(year, state.cumulative_inflation, 0.0)
+        taxable_ss = _SS_TAXABLE_FRACTION * self._social_security_for_year(year, state.cumulative_inflation)
         conv = min(self._roth_conversion(state, age, state.rmd + taxable_ss), max(0.0, state.retirement_balance - state.rmd))
         state.retirement_balance -= state.rmd + conv
         state.roth_ira_balance += conv

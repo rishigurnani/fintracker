@@ -1,5 +1,5 @@
 """
-Regression tests for capital-gains tax on the taxable brokerage at retirement.
+Regression tests for capital-gains tax on the taxable brokerage.
 
 Cap-gains tax must apply only to the *gains* (balance − cost basis), never the
 whole balance.  The engine tracks unrealized gains as market appreciation only:
@@ -11,7 +11,7 @@ from fintracker.models import (
     FilingStatus, State, IncomeProfile, RetirementProfile, TimelineEvent,
     StrategyToggles,
 )
-from fintracker.projections import ProjectionEngine, _after_tax_value
+from fintracker.projections import ProjectionEngine
 from tests.builders import make_plan, investments, zero_lifestyle
 
 
@@ -35,7 +35,7 @@ def _sale_plan(income=0):
     )
 
 
-def _isolated_brokerage_plan(start=100_000, mkt=0.10, years=1, cap_gains=0.0):
+def _isolated_brokerage_plan(start=100_000, mkt=0.10, years=1):
     """A plan with no income/expenses so the brokerage only grows at `mkt`."""
     return make_plan(
         income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
@@ -45,22 +45,8 @@ def _isolated_brokerage_plan(start=100_000, mkt=0.10, years=1, cap_gains=0.0):
         strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
         projection_years=years,
         retirement=RetirementProfile(current_age=65 - years, retirement_age=65,
-                                     desired_annual_income=40_000,
-                                     capital_gains_tax_rate=cap_gains),
+                                     desired_annual_income=40_000),
     )
-
-
-class TestAfterTaxValueHelper:
-
-    def test_full_balance_taxed_when_base_is_balance(self):
-        assert _after_tax_value(100_000, 100_000, 0.20) == pytest.approx(80_000)
-
-    def test_only_taxable_base_is_taxed(self):
-        # $100k balance, $30k of it gains, 20% → tax $6k, keep $94k.
-        assert _after_tax_value(100_000, 30_000, 0.20) == pytest.approx(94_000)
-
-    def test_zero_rate_is_identity(self):
-        assert _after_tax_value(100_000, 100_000, 0.0) == 100_000
 
 
 class TestBrokerageGainsTracking:
@@ -88,30 +74,6 @@ class TestBrokerageGainsTracking:
             assert 0.0 <= s.brokerage_gains <= max(0.0, s.brokerage_balance) + 1
 
 
-class TestCapitalGainsAtRetirement:
-
-    def test_only_gains_are_taxed_not_basis(self):
-        # Year 1: $100k → $110k, so $10k gain. 20% cap gains → tax $2k → $108k.
-        # The old bug taxed the whole $110k (→ $88k).
-        plan = _isolated_brokerage_plan(start=100_000, mkt=0.10, years=1, cap_gains=0.20)
-        rr = ProjectionEngine(plan).compute_retirement_readiness()
-        assert rr.projected_balance_pretax == pytest.approx(110_000, abs=1)
-        assert rr.projected_balance_at_retirement == pytest.approx(108_000, abs=1)
-        # Explicitly ensure we did NOT tax the whole balance.
-        assert rr.projected_balance_at_retirement != pytest.approx(88_000, abs=1)
-
-    def test_zero_cap_gains_leaves_brokerage_untaxed(self):
-        plan = _isolated_brokerage_plan(start=100_000, mkt=0.10, years=1, cap_gains=0.0)
-        rr = ProjectionEngine(plan).compute_retirement_readiness()
-        assert rr.projected_balance_at_retirement == pytest.approx(110_000, abs=1)
-
-    def test_capital_gains_rate_override_is_respected(self):
-        plan = _isolated_brokerage_plan(start=100_000, mkt=0.10, years=1, cap_gains=0.0)
-        rr = ProjectionEngine(plan).compute_retirement_readiness(capital_gains_rate=0.50)
-        # $10k gain × 50% = $5k tax → $105k.
-        assert rr.projected_balance_at_retirement == pytest.approx(105_000, abs=1)
-
-
 class TestPayAsYouGoRealization:
     """Realized gains are taxed the year of the sale, through the LTCG brackets
     stacked on that year's ordinary income (not a flat rate)."""
@@ -134,7 +96,7 @@ class TestPayAsYouGoRealization:
     def test_realizing_reduces_unrealized_gains_so_no_double_tax(self):
         # After realizing 5k of the 10k gains via the sale, the tracker must drop
         # by that 5k (the rest keeps growing) — the realized gains aren't taxed
-        # again by the retirement haircut.
+        # again later.
         snaps = ProjectionEngine(_sale_plan()).run_deterministic()
         no_sale = ProjectionEngine(_sale_plan()).run_deterministic()
         assert snaps[1].brokerage_gains < no_sale[0].brokerage_gains + 6_000

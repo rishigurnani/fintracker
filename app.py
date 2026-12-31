@@ -1817,42 +1817,33 @@ def _retirement_readiness_panel(plan, snapshots, projection_engine) -> None:
     """Retirement readiness metrics (no-op if unconfigured)."""
     if not plan.retirement:
         return
-    _401k_tax, _cg_tax = plan.retirement.retirement_withdrawal_tax_rate, plan.retirement.capital_gains_tax_rate
-    rr_panel = projection_engine.compute_retirement_readiness(
-        snapshots,
-        withdrawal_tax_rate=_401k_tax,
-        capital_gains_rate=_cg_tax,
-    )
+    rr_panel = projection_engine.compute_retirement_readiness(snapshots)
     if not rr_panel:
         return
     st.markdown("#### 🎯 Retirement Readiness")
-    _tax_adjusted = (_401k_tax > 0 or _cg_tax > 0)
     status  = "✅ On Track" if rr_panel.on_track else "⚠️ Off Track"
     funded  = f"{rr_panel.funded_pct:.0%}"
     gap_lbl = "Annual Surplus" if rr_panel.annual_surplus_or_gap >= 0 else "Annual Gap"
     gap_val = fmt_dollar(abs(rr_panel.annual_surplus_or_gap))
     gap_sign = "+" if rr_panel.annual_surplus_or_gap >= 0 else "-"
-    proj_label = "Projected at Retirement (after-tax)" if _tax_adjusted else "Projected at Retirement"
 
     rc1, rc2, rc3, rc4 = st.columns(4)
     rc1.metric("Status", status)
     rc2.metric("Funded", funded,
                delta=f"target {fmt_dollar(rr_panel.required_balance)}",
                delta_color="normal" if rr_panel.on_track else "inverse")
-    rc3.metric(proj_label, fmt_dollar(rr_panel.projected_balance_at_retirement),
-               delta=f"pre-tax {fmt_dollar(rr_panel.projected_balance_pretax)}" if _tax_adjusted else None)
+    rc3.metric("Projected at Retirement", fmt_dollar(rr_panel.projected_balance_at_retirement))
     rc4.metric(gap_lbl, f"{gap_sign}{gap_val} /yr",
                delta=f"over {plan.retirement.years_in_retirement}yr @ {plan.retirement.expected_post_retirement_return:.0%}")
 
     st.caption(
         f"Retire at age {plan.retirement.retirement_age} (year {rr_panel.years_to_retirement}) · "
-        f"First-year retirement cost: {fmt_dollar(rr_panel.annual_cost_at_retirement)}/yr (nominal) · "
+        f"First-year retirement cost: {fmt_dollar(rr_panel.annual_cost_at_retirement)}/yr (nominal, before taxes) · "
         + (f"SS offset: {fmt_dollar(rr_panel.social_security_offset)}/yr"
            + (f" (incl. partner {fmt_dollar(rr_panel.partner_social_security_offset)})"
               if rr_panel.partner_social_security_offset > 0 else "")
            + " · " if rr_panel.social_security_offset > 0 else "")
         + f"Post-retirement return: {plan.retirement.expected_post_retirement_return:.0%}"
-        + (f" · 401k tax {_401k_tax:.0%} · cap gains {_cg_tax:.0%}" if _tax_adjusted else "")
     )
     st.divider()
 

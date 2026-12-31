@@ -60,28 +60,27 @@ def test_younger_partners_benefit_starts_later():
 
 
 # ── Shared primitives ────────────────────────────────────────────────────────
-def test_shared_primitive_gate_inflation_tax():
-    assert _social_security_income(40_000, 64, 65, 1.0, 0.0) == 0.0            # before claim
-    assert _social_security_income(40_000, 65, 65, 1.0, 0.0) == 40_000        # at claim
-    assert _social_security_income(40_000, 70, 65, 2.0, 0.0) == 80_000        # inflation factor
-    assert _social_security_income(40_000, 65, 65, 1.0, 0.20) == 40_000 * (1 - 0.85 * 0.20)  # tax
-    assert _social_security_income(0.0, 70, 65, 1.0, 0.0) == 0.0             # no benefit
+def test_shared_primitive_gate_and_inflation():
+    assert _social_security_income(40_000, 64, 65, 1.0) == 0.0            # before claim
+    assert _social_security_income(40_000, 65, 65, 1.0) == 40_000        # at claim
+    assert _social_security_income(40_000, 70, 65, 2.0) == 80_000        # inflation factor
+    assert _social_security_income(0.0, 70, 65, 1.0) == 0.0             # no benefit
 
 
 def test_household_method_sums_primary_and_partner():
     eng = ProjectionEngine(_retire_plan(ss=40_000, partner_ss=20_000))
-    # Year 2: both are 65 (≥ claim). No inflation, no tax → straight sum.
-    assert eng._social_security_for_year(2, 1.0, 0.0) == 60_000
+    # Year 2: both are 65 (≥ claim). No inflation → straight sum.
+    assert eng._social_security_for_year(2, 1.0) == 60_000
 
 
 def test_household_method_zero_without_retirement_profile():
-    assert ProjectionEngine(make_plan())._social_security_for_year(2, 1.0, 0.0) == 0.0
+    assert ProjectionEngine(make_plan())._social_security_for_year(2, 1.0) == 0.0
 
 
 def test_ss_split_separates_primary_and_partner():
     eng = ProjectionEngine(_retire_plan(ss=40_000, partner_ss=20_000))
-    # Year 2: both are 65 (≥ claim), no inflation/tax → the two benefits verbatim.
-    assert eng._ss_split_for_year(2, 1.0, 0.0) == (40_000, 20_000)
+    # Year 2: both are 65 (≥ claim), no inflation → the two benefits verbatim.
+    assert eng._ss_split_for_year(2, 1.0) == (40_000, 20_000)
 
 
 # ── Auto-estimation at config load (dollar amounts are derived, not entered) ──

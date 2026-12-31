@@ -229,7 +229,6 @@ _RETIREMENT_SPEC = [
     ("partner_social_security_claim_age", _opt(int), None),
     ("social_security_haircut", float, 1.0),
     ("retirement_withdrawal_tax_rate", float, 0.0),
-    ("capital_gains_tax_rate", float, 0.0),
     ("medicare_start_age", int, 65),
     ("annual_medicare_premium", float, 2_100),
     ("auto_retire", bool, True),

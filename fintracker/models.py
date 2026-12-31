@@ -539,12 +539,9 @@ class RetirementProfile:
     partner_current_age: Optional[int] = None            # from partner_birthday; None → current_age
     social_security_haircut: float = 1.0                 # 1.0 = full scheduled benefit
 
-    # Post-retirement withdrawal tax rates.
-    # Set these to see Roth's genuine advantage over 401k/brokerage.
-    # Defaults to 0% (no tax adjustment) for backward compatibility.
-    # Typical values: 401k ~22-32% (ordinary income); brokerage ~15-20% (cap gains).
-    retirement_withdrawal_tax_rate: float = 0.0   # readiness haircut on 401k/IRA (sim uses brackets)
-    capital_gains_tax_rate: float = 0.0           # readiness haircut on brokerage gains (sim uses brackets)
+    # Flat tax on 401k/IRA draws, used only before the first penalty-free year and in
+    # the app's liquid-assets figures; from then on the sim uses the real brackets.
+    retirement_withdrawal_tax_rate: float = 0.0
 
     # Medicare — modelled as a recurring healthcare cost once each of you reaches
     # medicare_start_age. annual_medicare_premium is the base Part B + Part D

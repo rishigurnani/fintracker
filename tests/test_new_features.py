@@ -73,13 +73,14 @@ class TestRetirementReadiness:
         assert rr.required_balance > 0
 
     def test_required_balance_is_pv_of_actual_costs(self):
-        """Required = Σ (retirement-year cost) / (1+r)^(t - retirement_year)."""
+        """Required = Σ (retirement-year cost + taxes) / (1+r)^(t - retirement_year)."""
         plan = self._plan(35, 65, monthly_rent=2_000, k401=0, market=0.0, inflation=0.0)
         snaps = ProjectionEngine(plan).run_deterministic()
         rr = ProjectionEngine(plan).compute_retirement_readiness(snaps)
         years_to_ret, r = 30, 0.05
         expected = sum(
-            (s.annual_housing_cost + s.annual_lifestyle_cost + s.annual_car_operating_cost)
+            (s.annual_housing_cost + s.annual_lifestyle_cost + s.annual_car_operating_cost
+             + s.annual_tax_total + s.annual_capital_gains_tax + s.annual_retirement_withdrawal_tax)
             / (1 + r) ** (s.year - years_to_ret)
             for s in snaps if s.year > years_to_ret
         )

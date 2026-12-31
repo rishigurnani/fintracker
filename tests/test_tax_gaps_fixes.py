@@ -238,16 +238,17 @@ class TestBrokerageDividendDrag:
 
 
 # ---------------------------------------------------------------------------
-# #7 — Social Security benefits are taxed in the readiness calc
+# #7 — Retirement taxes, including tax on Social Security, count in the readiness calc
 # ---------------------------------------------------------------------------
 
 class TestSocialSecurityTaxation:
-    def _required(self, withdrawal_tax_rate):
-        # Real retirement-year living costs above the SS benefit, so the size of the
-        # (now taxed) SS offset actually moves the required nest egg.
+    def test_required_balance_includes_the_projected_taxes(self):
+        """Each retirement year's need is its costs plus the taxes the sim charged, less SS."""
+        # Real retirement-year living costs above the SS benefit, so taxes
+        # and SS both move the required nest egg.
         plan = make_plan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=5_000,
+            lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=10_000,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=investments(current_liquid_cash=100_000),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
@@ -255,16 +256,19 @@ class TestSocialSecurityTaxation:
             retirement=RetirementProfile(current_age=60, retirement_age=63,
                                          desired_annual_income=50_000,
                                          years_in_retirement=3,
-                                         estimated_social_security_annual=30_000),
+                                         estimated_social_security_annual=90_000),
         )
-        rr = ProjectionEngine(plan).compute_retirement_readiness(
-            withdrawal_tax_rate=withdrawal_tax_rate)
-        return rr.required_balance
-
-    def test_taxing_ss_raises_required_balance(self):
-        """Taxing SS benefits shrinks the offset, so more is needed than when SS is
-        treated as tax-free (withdrawal rate 0)."""
-        assert self._required(0.30) > self._required(0.0)
+        engine = ProjectionEngine(plan)
+        snaps = engine.run_deterministic()
+        assert sum(s.annual_tax_total for s in snaps[3:]) > 0      # SS alone is taxed here
+        infl, r = plan.investments.annual_inflation_rate, plan.retirement.expected_post_retirement_return
+        expected = sum(
+            max(0.0, s.annual_housing_cost + s.annual_lifestyle_cost + s.annual_car_operating_cost
+                + s.annual_tax_total + s.annual_capital_gains_tax + s.annual_retirement_withdrawal_tax
+                - 90_000 * (1 + infl) ** (s.year - 1)) / (1 + r) ** (s.year - 3)
+            for s in snaps[3:])
+        assert expected > 0
+        assert engine.compute_retirement_readiness(snaps).required_balance == pytest.approx(expected)
 
 
 # ---------------------------------------------------------------------------

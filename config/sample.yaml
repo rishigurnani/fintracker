@@ -114,7 +114,7 @@ strategies:
   roth_conversion_annual_amount: 0
   # Order accounts are drawn to cover a retirement deficit (spending > income at
   # or after retirement_age). Before retirement the 401k/IRA is never touched.
-  # 401k/IRA draws are taxed at retirement.retirement_withdrawal_tax_rate and
+  # 401k/IRA draws are taxed through the real brackets and
   # count toward Medicare IRMAA. Omit any source and it's appended automatically.
   # Leave unset (default) to pick automatically from your starting balances:
   #   large traditional 401k/IRA vs brokerage → draw 401k before brokerage
@@ -184,9 +184,8 @@ retirement:
   # Omit either to use the deterministic death (life_expectancy_age) in MC too.
   # death_age_min: 80
   # death_age_max: 100
-  # Ordinary-income tax rate applied to 401k/IRA withdrawals that fund a
-  # retirement deficit (grossed up so the net still covers spending). Also used
-  # in the retirement-readiness after-tax haircut. Typical: 0.22–0.32.
+  # Flat tax on 401k/IRA draws, used only before penalty-free withdrawals start and
+  # in the app's liquid-assets figures; after that the real brackets apply.
   retirement_withdrawal_tax_rate: 0.0
 
 # ── College Costs (optional) ──────────────────────────────────────────────────
