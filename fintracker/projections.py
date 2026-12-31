@@ -39,11 +39,11 @@ from fintracker.constants import (
 from fintracker.finance_math import linear_phaseout, monthly_amortized_payment
 from fintracker.models import (
     BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile, EmployerMatch, KidCarProfile, MatchTier, CollegeProfile, FilingStatus, FinancialPlan,
-    HousingProfile, IncomeProfile, InvestmentProfile, LifestyleProfile,
+    Property, IncomeProfile, InvestmentProfile, LifestyleProfile,
     RetirementProfile, StrategyToggles, TimelineEvent, by_filing_status,
 )
 from fintracker.tax_engine import TaxEngine, TaxResult, DeductionInputs, ordinary_bracket_top
-from fintracker.mortgage import MortgageCalculator
+from fintracker.mortgage import OwnedHome
 # The Monte Carlo sampling/aggregation harness and the failsafe subsystem live in
 # their own modules; the engine keeps thin delegators to them. MonteCarloResult is
 # re-exported here so existing importers of fintracker.projections keep working.
@@ -244,7 +244,6 @@ class EngineState:
     # The plan's settings, as changed so far by timeline events (EVENT_AMOUNTS)
     investments: InvestmentProfile
     lifestyle: LifestyleProfile
-    housing: HousingProfile
 
     # Income
     income_primary: float
@@ -260,16 +259,9 @@ class EngineState:
     child_birth_years: list[int]
 
     # Housing
-    is_renting: bool
+    homes: list[OwnedHome]
+    live_in: Optional[str]          # name of the home you live in; None = renting
     monthly_rent: float
-    mortgage_calc: Optional[MortgageCalculator]
-    amort_lookup: dict[int, float]
-    mortgage_year_offset: int
-    mortgage_interest_rate: float
-    home_price_ref: float
-    home_price_today: float         # purchase price in Year-1 prices: base for property tax and upkeep
-    home_value: float
-    mortgage_balance: float
 
     # Balances
     retirement_balance: float
@@ -643,7 +635,7 @@ class ProjectionEngine:
         """
         return MonteCarloSimulator(self._plan).run(*args, **kwargs)
 
-    def _run_sim_rows(self, all_mkt, all_inf, all_sg, years, amort_cache, all_death=None):
+    def _run_sim_rows(self, all_mkt, all_inf, all_sg, years, all_death=None):
         """Run the per-sim projection loop over a batch of pre-drawn RNG rows.
 
         Returns ``(nw, liq, fired_list)`` — net-worth and liquid (brokerage + cash
@@ -666,7 +658,7 @@ class ProjectionEngine:
             mkt = all_mkt[sim_idx]
             inf = all_inf[sim_idx]
             sg  = all_sg[sim_idx]
-            state = self._initial_state(amort_cache)
+            state = self._initial_state()
             if all_death is not None:
                 state.realized_death_year = int(all_death[sim_idx])
             death = state.realized_death_year
@@ -679,7 +671,7 @@ class ProjectionEngine:
                     sim_nw.extend([float("nan")] * (n_years - i))
                     sim_liq.extend([float("nan")] * (n_years - i))
                     break
-                self._apply_timeline_events(state, year, amort_cache)
+                self._apply_timeline_events(state, year)
                 self._evaluate_failsafes(state, year)
                 snap = self._compute_year(
                     state, year,
@@ -789,21 +781,14 @@ class ProjectionEngine:
     # State initialisation                                                 #
     # ------------------------------------------------------------------ #
 
-    def _initial_state(self, amort_cache: Optional[dict] = None) -> EngineState:
+    def _initial_state(self) -> EngineState:
         p   = self._plan
         inv = p.investments
         is_married = p.income.filing_status == FilingStatus.MARRIED_FILING_JOINTLY
 
-        mortgage_calc = None
-        amort_lookup: dict[int, float] = {}
-        if not p.housing.is_renting and p.housing.loan_amount > 0:
-            mortgage_calc = MortgageCalculator(p.housing, inv.annual_home_appreciation_rate)
-            amort_lookup  = self._amort_lookup(mortgage_calc)
-
         initial_brokerage = (
             inv.current_liquid_cash
             - inv.one_time_upcoming_expenses
-            - (p.housing.down_payment if not p.housing.is_renting else 0.0)
             # Only deduct down payments for legacy cars (pre-purchased at projection start).
             # Cars with next_purchase_years pay theirs when bought, via _cars().
             - (_legacy_car_down(p.car))
@@ -813,7 +798,6 @@ class ProjectionEngine:
         state = EngineState(
             investments=inv,
             lifestyle=p.lifestyle,
-            housing=p.housing,
             income_primary=p.income.gross_annual_income,
             income_partner=p.income.spouse_gross_annual_income,
             filing_status=p.income.filing_status,
@@ -823,16 +807,9 @@ class ProjectionEngine:
             num_children=p.lifestyle.num_children,
             num_pets=p.lifestyle.num_pets,
             child_birth_years=[0] * p.lifestyle.num_children,
-            is_renting=p.housing.is_renting,
-            monthly_rent=p.housing.monthly_rent,
-            mortgage_calc=mortgage_calc,
-            amort_lookup=amort_lookup,
-            mortgage_year_offset=0,
-            mortgage_interest_rate=p.housing.interest_rate,
-            home_price_ref=p.housing.home_price,
-            home_price_today=p.housing.home_price,
-            home_value=p.housing.home_price if not p.housing.is_renting else 0.0,
-            mortgage_balance=p.housing.loan_amount if not p.housing.is_renting else 0.0,
+            homes=[],
+            live_in=p.residence.live_in,
+            monthly_rent=p.residence.monthly_rent,
             retirement_balance=inv.current_retirement_balance,
             brokerage_balance=initial_brokerage,
             # Starting brokerage is treated as all cost basis (no embedded gains);
@@ -860,15 +837,14 @@ class ProjectionEngine:
             # Default to the planning death; Monte Carlo overrides per simulation.
             realized_death_year=self._death_year(),
         )
-        # What past events left behind: the home, children, changed amounts.
+        for home in p.properties:
+            if home.bought:
+                self._own(state, home, home.bought - self.first_year + 1)
+        # What past events left behind: homes, children, changed amounts.
         for ev in sorted(p.timeline_events, key=lambda e: e.year):
             if ev.year < 1:
-                self._apply_event(state, ev, amort_cache)
+                self._apply_event(state, ev)
         return state
-
-    @staticmethod
-    def _amort_lookup(mc: MortgageCalculator) -> dict[int, float]:
-        return {row.year: row.balance for row in mc.full_schedule() if row.month % 12 == 0}
 
     def _init_cars(self, car: Optional[CarProfile]) -> list[dict]:
         """One state-dict per car: its current loan and the year it is next bought.
@@ -898,17 +874,17 @@ class ProjectionEngine:
     # Timeline events                                                      #
     # ------------------------------------------------------------------ #
 
-    def _apply_timeline_events(self, state: EngineState, year: int, _amort_cache: Optional[dict] = None) -> None:
+    def _apply_timeline_events(self, state: EngineState, year: int) -> None:
         p = self._plan
         state.realized_gains_ytd = 0.0   # reset the year's realized-gains tally
         state.purchase_taxable_wd = 0.0  # reset the year's purchase-driven 401k draw
         state.purchase_roth_wd = 0.0     # reset the year's purchase-driven Roth draw
         for ev in p.events_for_year(year):
-            self._apply_event(state, ev, _amort_cache)
+            self._apply_event(state, ev)
         self._apply_auto_retirement(state, year)
         self._retirement_distributions(state, year)   # after retiring: income is final
 
-    def _apply_event(self, state: EngineState, ev: TimelineEvent, _amort_cache: Optional[dict] = None) -> None:
+    def _apply_event(self, state: EngineState, ev: TimelineEvent) -> None:
         """Apply one event. Past ones (year < 1) are replayed at the start for what they left behind."""
         if ev.marriage:
             state.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
@@ -951,7 +927,7 @@ class ProjectionEngine:
             state.parent_care_active = False
 
         # Contributions and spending
-        for section in ("investments", "lifestyle", "housing"):
+        for section in ("investments", "lifestyle"):
             profile = getattr(state, section)
             setattr(state, section, replace(
                 profile, **{k: v for k, v in ev.amounts.items() if hasattr(profile, k)}))
@@ -960,9 +936,7 @@ class ProjectionEngine:
         state.brokerage_balance += ev.extra_one_time_income
         self._fund_purchase(state, ev.extra_one_time_expense, ev.year)
 
-        # Home purchase
-        if ev.buy_home:
-            self._apply_home_purchase(state, ev, _amort_cache)
+        self._apply_home_changes(state, ev)
 
     def _apply_auto_retirement(self, state: EngineState, year: int) -> None:
         """Stop earned income when the primary reaches retirement_age.
@@ -1019,56 +993,40 @@ class ProjectionEngine:
         """PV of anticipated future medical bills (memoised; see FailsafeController)."""
         return self._failsafes.pv_future_medical(state, year)
 
-    def _apply_home_purchase(self, state: EngineState, ev, _amort_cache: Optional[dict] = None) -> None:
-        p          = self._plan
-        new_price  = ev.new_home_price or ev.home_price_override or state.home_value
-        new_down   = ev.new_home_down_payment or new_price * 0.20
-        new_rate   = ev.new_home_interest_rate or state.mortgage_interest_rate
+    def _own(self, state: EngineState, home: Property, year: int) -> None:
+        """Add a home bought in projection ``year``; its price is in that year's dollars."""
+        inv = self._plan.investments
+        prices_then = state.cumulative_inflation / (1 + inv.annual_inflation_rate) ** max(0, 1 - year)
+        state.homes.append(OwnedHome(home, year, home.price / prices_then, inv.annual_home_appreciation_rate))
 
+    def _apply_home_changes(self, state: EngineState, ev: TimelineEvent) -> None:
         past = ev.year < 1     # already paid for: only what it left behind applies
-        if ev.sell_current_home and not state.is_renting and not past:
-            equity   = max(0.0, state.home_value - state.mortgage_balance)
-            proceeds = equity - state.home_value * ev.seller_closing_cost_rate
-            state.brokerage_balance += max(0.0, proceeds)
-            # Capital gain on the sale = amount realised (net of selling costs) minus
-            # the cost basis (home_price_ref = purchase price). The IRC §121 primary-
-            # residence exclusion shelters the first $250k/$500k; the rest is a
-            # long-term gain. Route it through realized_gains_ytd so the existing
-            # cap-gains-tax line taxes it and it also lifts MAGI (→ IRMAA), exactly
-            # like any other realised gain — rather than landing in brokerage untaxed.
-            amount_realized = state.home_value * (1 - ev.seller_closing_cost_rate)
-            gain            = max(0.0, amount_realized - state.home_price_ref)
-            exclusion       = (HOME_SALE_EXCLUSION_MFJ if state.is_married
-                               else HOME_SALE_EXCLUSION_SINGLE)
-            state.realized_gains_ytd += max(0.0, gain - exclusion)
+        for home in [h for h in state.homes if h.terms.name == ev.sell]:
+            state.homes.remove(home)
+            if not past:
+                self._sell(state, home, ev)
+            if state.live_in == ev.sell:
+                state.live_in = None
+        for home in [h for h in self._plan.properties if h.name == ev.buy]:
+            if not past:
+                self._fund_purchase(state, home.down_payment + home.price * ev.buyer_closing_cost_rate, ev.year)
+            self._own(state, home, ev.year)
+        if ev.move_to:
+            state.live_in = None if ev.move_to == "rent" else ev.move_to
+        if "monthly_hoa" in ev.amounts:
+            for home in state.homes:
+                if home.terms.name == state.live_in:
+                    home.terms = replace(home.terms, monthly_hoa=ev.amounts["monthly_hoa"])
 
-        if not past:
-            self._fund_purchase(state, new_down + new_price * ev.buyer_closing_cost_rate, ev.year)
-
-        new_hp = HousingProfile(
-            home_price=new_price, down_payment=new_down, interest_rate=new_rate,
-            loan_term_years=p.housing.loan_term_years,
-            annual_property_tax_rate=p.housing.annual_property_tax_rate,
-            annual_insurance=p.housing.annual_insurance,
-            annual_maintenance_rate=p.housing.annual_maintenance_rate,
-            pmi_annual_rate=p.housing.pmi_annual_rate,
-        )
-        new_calc = MortgageCalculator(new_hp, p.investments.annual_home_appreciation_rate)
-        _ck = (new_price, new_down, new_rate, p.housing.loan_term_years)
-
-        state.mortgage_calc        = new_calc
-        state.amort_lookup         = (_amort_cache[_ck] if _amort_cache and _ck in _amort_cache
-                                      else self._amort_lookup(new_calc))
-        state.mortgage_year_offset = ev.year - 1
-        state.mortgage_interest_rate = new_rate
-        state.home_price_ref       = new_price
-        years_owned = max(0, 1 - ev.year)
-        bought_at = state.cumulative_inflation / (1 + p.investments.annual_inflation_rate) ** years_owned
-        state.home_price_today     = new_price / bought_at
-        state.home_value           = new_price * (1 + p.investments.annual_home_appreciation_rate) ** years_owned
-        state.mortgage_balance     = (state.amort_lookup.get(years_owned, 0.0) if past
-                                      else new_hp.loan_amount)
-        state.is_renting           = False
+    def _sell(self, state: EngineState, home: OwnedHome, ev: TimelineEvent) -> None:
+        value, costs = home.value(ev.year), home.value(ev.year) * ev.seller_closing_cost_rate
+        state.brokerage_balance += max(0.0, max(0.0, value - home.balance(ev.year)) - costs)
+        # Taxable gain = sale price net of selling costs, minus the purchase price. The IRC §121
+        # exclusion shelters the first $250k/$500k, but only on the home you live in. It goes
+        # through realized_gains_ytd so it is taxed, and lifts MAGI (→ IRMAA), like any other gain.
+        exclusion = 0.0 if home.terms.name != state.live_in else (
+            HOME_SALE_EXCLUSION_MFJ if state.is_married else HOME_SALE_EXCLUSION_SINGLE)
+        state.realized_gains_ytd += max(0.0, value - costs - home.terms.price - exclusion)
 
     # ------------------------------------------------------------------ #
     # Year computation — orchestrator + focused helpers                   #
@@ -1309,7 +1267,7 @@ class ProjectionEngine:
             net_worth=nw,
             filing_status=state.filing_status,
             num_children=state.num_children,
-            is_renting=state.is_renting,
+            is_renting=state.live_in is None,
             is_married=state.is_married,
             is_working=state.is_working,
             is_partner_working=state.is_partner_working,
@@ -1622,39 +1580,18 @@ class ProjectionEngine:
         )
         return tmp_inc, tmp_inv
 
-    def _mortgage_interest_for_year(self, state: EngineState, year: int) -> float:
-        """Deductible mortgage interest for the current projection year.
-
-        Derived exactly from the amortization schedule already held in state: annual
-        P&I payment less the principal actually paid down this year (begin balance −
-        end balance). Zero when renting, owned outright, or the loan term is over.
-        """
-        mc = state.mortgage_calc
-        if mc is None or state.is_renting:
-            return 0.0
-        mortgage_yr = year - state.mortgage_year_offset
-        if mortgage_yr < 1 or mortgage_yr > mc._p.loan_term_years:
-            return 0.0
-        begin = state.mortgage_balance
-        end   = state.amort_lookup.get(mortgage_yr, begin)
-        principal_paid = max(0.0, begin - end)
-        annual_pi = mc.monthly_pi_payment() * 12
-        deductible_share = min(1.0, MORTGAGE_INTEREST_DEBT_LIMIT / max(1.0, (begin + end) / 2))
-        return max(0.0, annual_pi - principal_paid) * deductible_share
-
     def _itemized_deductions(self, state: EngineState, year: int, inf_f: float) -> DeductionInputs:
-        """Year's itemizable federal deductions: mortgage interest + property tax.
+        """Year's itemizable federal deductions: mortgage interest + property tax, on every home.
 
-        The tax engine adds state income tax to property tax, caps the SALT sum, and
-        takes max(standard, itemized). Renters have neither, so the standard
-        deduction always wins for them (unchanged behaviour).
+        Interest counts only on the first MORTGAGE_INTEREST_DEBT_LIMIT of total debt. The tax
+        engine adds state income tax to property tax, caps the SALT sum, and takes
+        max(standard, itemized).
         """
-        if state.is_renting:
-            return DeductionInputs()
-        property_tax = state.home_price_today * self._plan.housing.annual_property_tax_rate * inf_f
+        debt = sum(h.balance(year) + h.balance(year + 1) for h in state.homes) / 2
         return DeductionInputs(
-            mortgage_interest=self._mortgage_interest_for_year(state, year),
-            property_tax=property_tax,
+            mortgage_interest=(sum(h.interest(year) for h in state.homes)
+                               * min(1.0, MORTGAGE_INTEREST_DEBT_LIMIT / max(1.0, debt))),
+            property_tax=sum(h.price_today * h.terms.property_tax_rate for h in state.homes) * inf_f,
         )
 
     def _tax_and_credits(
@@ -1704,38 +1641,11 @@ class ProjectionEngine:
     def _housing(
         self, state: EngineState, year: int, inf_f: float
     ) -> tuple[float, float, float, float]:
-        """Returns (annual_cost, home_equity, home_value, eoy_mortgage_balance)."""
-        if state.is_renting:
-            # monthly_rent is advanced each year by annual_rent_increase_rate
-            # in _advance_state — already in nominal terms, no inf_f needed.
-            return state.monthly_rent * 12, 0.0, 0.0, 0.0
-
-        mc = state.mortgage_calc
-        if mc:
-            ref           = state.home_price_ref
-            monthly_other = state.housing.annual_carrying_cost(state.home_price_today) / 12 * inf_f
-
-            mortgage_yr   = year - state.mortgage_year_offset
-            # Once the loan term is over the mortgage is paid off: stop charging
-            # P&I (and PMI) and bill only the ongoing carrying costs. Without this
-            # the fixed payment kept being charged for the whole projection.
-            if mortgage_yr > mc._p.loan_term_years:
-                monthly_pi = pmi = 0.0
-            else:
-                monthly_pi = mc.monthly_pi_payment()
-                pmi = (
-                    mc._pmi_payment(state.mortgage_balance)
-                    if state.mortgage_balance / ref > 0.80 and mc._p.requires_pmi else 0.0
-                )
-            cost = (monthly_pi + monthly_other + pmi) * 12
-
-            eoy_balance   = state.amort_lookup.get(mortgage_yr, state.mortgage_balance)
-            equity        = max(0.0, state.home_value - eoy_balance)
-            return cost, equity, state.home_value, eoy_balance
-
-        # Owned outright
-        cost = state.housing.annual_carrying_cost(state.home_price_today) * inf_f
-        return cost, state.home_value, state.home_value, 0.0
+        """Returns (annual_cost, home_equity, home_value, eoy_mortgage_balance), summed over your homes and rent."""
+        owed = [(h.value(year), h.balance(year + 1)) for h in state.homes]
+        # monthly_rent is already nominal: _advance_state raises it each year.
+        cost = sum(h.cost(year, inf_f) for h in state.homes) + (0.0 if state.live_in else state.monthly_rent * 12)
+        return cost, sum(max(0.0, v - b) for v, b in owed), sum(v for v, _ in owed), sum(b for _, b in owed)
 
     def _lifestyle(
         self, state: EngineState, inf_f: float, hc_f: float, year: int = 1
@@ -2383,28 +2293,7 @@ class ProjectionEngine:
         if biz := self._plan.business:   # today's dollars until the start year, then its own growth
             state.business_revenue *= 1 + (biz.revenue_growth_rate if snap.year >= biz.start_year else inf)
 
-        if state.is_renting:
-            state.monthly_rent *= (1 + p.housing.annual_rent_increase_rate)
-        else:
-            state.home_value = snap.home_value * (1 + p.investments.annual_home_appreciation_rate)
-            self._advance_mortgage(state, snap)
-
-    def _advance_mortgage(self, state: EngineState, snap: YearlySnapshot) -> None:
-        mc = state.mortgage_calc
-        if not mc or state.mortgage_balance <= 0:
-            return
-        amort  = state.amort_lookup
-        offset = state.mortgage_year_offset
-        myr    = snap.year - offset
-        if myr in amort:
-            state.mortgage_balance = amort[myr]
-        elif amort and myr > max(amort):
-            state.mortgage_balance = 0.0
-        else:
-            rate    = state.mortgage_interest_rate
-            ann_int = state.mortgage_balance * rate
-            ann_pi  = mc.monthly_pi_payment() * 12
-            state.mortgage_balance = max(0.0, state.mortgage_balance - max(0.0, ann_pi - ann_int))
+        state.monthly_rent *= 1 + p.residence.annual_rent_increase_rate
 
     # ------------------------------------------------------------------ #
     # Car helpers                                                          #

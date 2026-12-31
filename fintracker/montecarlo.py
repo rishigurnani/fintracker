@@ -23,8 +23,6 @@ from typing import Optional
 
 import numpy as np
 
-from fintracker.models import HousingProfile
-from fintracker.mortgage import MortgageCalculator
 
 # Monte Carlo runs the independent per-simulation loop across processes once the
 # batch is large enough to amortise process-startup overhead; below this it stays
@@ -231,7 +229,7 @@ def _mc_context():
     return mp.get_context("spawn")
 
 
-def _mc_worker(plan, all_mkt, all_inf, all_sg, years, amort_cache, all_death=None):
+def _mc_worker(plan, all_mkt, all_inf, all_sg, years, all_death=None):
     """Top-level (picklable) entry point for a Monte Carlo worker process.
 
     Rebuilds a fresh engine from the (picklable) plan and runs the ordinary
@@ -239,7 +237,7 @@ def _mc_worker(plan, all_mkt, all_inf, all_sg, years, amort_cache, all_death=Non
     years). Kept module-level so it survives the ``spawn`` start method on macOS.
     """
     from fintracker.projections import ProjectionEngine
-    return ProjectionEngine(plan)._run_sim_rows(all_mkt, all_inf, all_sg, years, amort_cache, all_death)
+    return ProjectionEngine(plan)._run_sim_rows(all_mkt, all_inf, all_sg, years, all_death)
 
 
 # ---------------------------------------------------------------------------
@@ -316,8 +314,6 @@ class MonteCarloSimulator:
 
         hist = np.array(_SP500_HISTORICAL_RETURNS)
 
-        amort_cache = self._precompute_amort_cache(engine)
-
         # Pre-draw all random matrices (n_simulations × n_years) at once.
         # Eliminates per-simulation RNG call overhead.
         n_years = len(years)
@@ -359,7 +355,7 @@ class MonteCarloSimulator:
                      if death_bounds else None)
 
         nw_arr, liq_arr, fired_list = self._run_paths(
-            engine, all_mkt, all_inf, all_sg, years, amort_cache, n_simulations, all_death)
+            engine, all_mkt, all_inf, all_sg, years, n_simulations, all_death)
 
         return self._aggregate(
             years, nw_arr, liq_arr, fired_list, n_simulations,
@@ -367,29 +363,8 @@ class MonteCarloSimulator:
             market_return_std, inflation_std, salary_growth_std,
             joint, mean_block_years)
 
-    def _precompute_amort_cache(self, engine) -> dict:
-        """Mortgage amortization lookups for each home-purchase event.
-
-        Identical across every simulation (path-independent), so compute once and
-        share the lookup dicts with all paths / worker processes.
-        """
-        amort_cache: dict = {}
-        for ev in self._plan.timeline_events:
-            if ev.buy_home and ev.new_home_price and ev.new_home_interest_rate:
-                price = ev.new_home_price
-                down = ev.new_home_down_payment or price * 0.20
-                rate = ev.new_home_interest_rate
-                term = self._plan.housing.loan_term_years
-                key = (price, down, rate, term)
-                if key not in amort_cache:
-                    hp = HousingProfile(home_price=price, down_payment=down,
-                                        interest_rate=rate, loan_term_years=term)
-                    mc = MortgageCalculator(hp, self._plan.investments.annual_home_appreciation_rate)
-                    amort_cache[key] = engine._amort_lookup(mc)
-        return amort_cache
-
     @staticmethod
-    def _run_paths(engine, all_mkt, all_inf, all_sg, years, amort_cache, n_simulations, all_death=None):
+    def _run_paths(engine, all_mkt, all_inf, all_sg, years, n_simulations, all_death=None):
         """Run every sampled path, fanning across processes for large batches.
 
         The sims are independent and the RNG is pre-drawn, so the parallel result
@@ -405,7 +380,7 @@ class MonteCarloSimulator:
             with ProcessPoolExecutor(max_workers=len(slices), mp_context=_mc_context()) as ex:
                 futures = [
                     ex.submit(_mc_worker, engine._plan,
-                              all_mkt[s:e], all_inf[s:e], all_sg[s:e], years, amort_cache,
+                              all_mkt[s:e], all_inf[s:e], all_sg[s:e], years,
                               None if all_death is None else all_death[s:e])
                     for (s, e) in slices
                 ]
@@ -413,7 +388,7 @@ class MonteCarloSimulator:
                     nw_c, liq_c, fired_c = f.result()
                     nw_parts.append(nw_c); liq_parts.append(liq_c); fired_list.extend(fired_c)
             return np.vstack(nw_parts), np.vstack(liq_parts), fired_list
-        return engine._run_sim_rows(all_mkt, all_inf, all_sg, years, amort_cache, all_death)
+        return engine._run_sim_rows(all_mkt, all_inf, all_sg, years, all_death)
 
     def _aggregate(
         self, years, nw_arr, liq_arr, fired_list, n_simulations,

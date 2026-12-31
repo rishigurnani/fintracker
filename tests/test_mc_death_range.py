@@ -85,7 +85,7 @@ class TestRealizedDeathPadding:
         n = 3
         z = np.zeros((n, len(years)))
         all_death = np.array([5, 20, 60])          # die in projection years 5, 20, 60
-        nw, liq, _ = eng._run_sim_rows(z, z, z, years, {}, all_death)
+        nw, liq, _ = eng._run_sim_rows(z, z, z, years, all_death)
         for row, death in zip(nw, all_death):
             alive = row[:death]                     # years 1..death
             dead = row[death:]                      # strictly after death
@@ -97,7 +97,7 @@ class TestRealizedDeathPadding:
         eng = ProjectionEngine(_plan())              # life_expectancy 90 → year 51
         years = list(range(1, eng._horizon() + 1))
         z = np.zeros((2, len(years)))
-        nw, _, _ = eng._run_sim_rows(z, z, z, years, {})
+        nw, _, _ = eng._run_sim_rows(z, z, z, years)
         assert not np.isnan(nw).any()
 
 
@@ -148,7 +148,7 @@ class TestPlanningVsRealizedDeath:
         for i, year in enumerate(years):
             if year > state.realized_death_year:
                 break
-            eng._apply_timeline_events(state, year, {})
+            eng._apply_timeline_events(state, year)
             eng._evaluate_failsafes(state, year)
             snap = eng._compute_year(state, year, market_return_override=0.0,
                                      inflation_override=0.0, salary_growth_override=0.0)

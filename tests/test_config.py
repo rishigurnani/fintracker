@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 
 from fintracker.models import (
-    Deadline, FilingStatus, State, StrategyToggles, TimelineEvent, CarProfile, KidCarProfile,
+    Residence, Deadline, FilingStatus, State, StrategyToggles, TimelineEvent, CarProfile, KidCarProfile,
 )
 from fintracker.config import save_plan, load_plan, load_plan_or_sample, _default_plan
 
@@ -27,8 +27,8 @@ class TestConfigRoundTrip:
         plan = _default_plan()
         loaded = self._round_trip(plan)
         assert loaded.income.gross_annual_income == plan.income.gross_annual_income
-        assert loaded.housing.home_price == plan.housing.home_price
-        assert loaded.housing.interest_rate == plan.housing.interest_rate
+        assert loaded.properties == plan.properties
+        assert loaded.residence == plan.residence
         assert loaded.investments.annual_market_return == plan.investments.annual_market_return
 
     def test_filing_status_preserved(self):
@@ -85,11 +85,9 @@ class TestConfigRoundTrip:
 
     def test_renting_plan_round_trips(self):
         plan = _default_plan()
-        plan.housing.is_renting = True
-        plan.housing.monthly_rent = 2_500
+        plan.residence = Residence(monthly_rent=2_500)
         loaded = self._round_trip(plan)
-        assert loaded.housing.is_renting is True
-        assert loaded.housing.monthly_rent == 2_500.0
+        assert loaded.residence == Residence(live_in=None, monthly_rent=2_500.0)
 
     def test_kids_car_profile_round_trips(self):
         plan = _default_plan()

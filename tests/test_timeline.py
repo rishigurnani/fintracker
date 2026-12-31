@@ -8,12 +8,12 @@ import yaml
 from fintracker.config import _dict_to_plan, _plan_to_dict
 from fintracker.constants import LIMIT_401K, LIMIT_401K_CATCHUP
 from fintracker.models import (
-    BusinessProfile, CarProfile, CollegeProfile, EmployerMatch, Failsafe, FailsafeAction, FailsafeCondition, FilingStatus,
-    HousingProfile, IncomeProfile, State, LifestyleProfile, RetirementProfile, TimelineEvent,
+    Residence, BusinessProfile, CarProfile, CollegeProfile, EmployerMatch, Failsafe, FailsafeAction, FailsafeCondition, FilingStatus,
+    IncomeProfile, State, LifestyleProfile, RetirementProfile, TimelineEvent,
 )
 from fintracker.projections import ProjectionEngine
 from fintracker.timeline import _YEAR_FIELDS, plan_notices, resolve_plan, year_label
-from tests.builders import investments, make_plan
+from tests.builders import home, investments, make_plan
 
 IN_2028 = date(2028, 3, 1)   # two years after the reference year
 
@@ -69,8 +69,7 @@ def test_field_names_all_exist():
 def _lived_in_plan():
     """Home, children, cars and spending changes that will be in the past by 2030."""
     return _plan(
-        housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=1_500, annual_rent_increase_rate=0.05,
-                               annual_property_tax_rate=0.012, annual_maintenance_rate=0.01),
+        residence=Residence(monthly_rent=1_500, annual_rent_increase_rate=0.05), properties=[home(600_000, 120_000, 0.06, name="Next home")],
         lifestyle=LifestyleProfile(annual_vacation=8_000, annual_medical_oop=3_000, num_pets=1,
                                    annual_pet_cost=2_500, pets_until_age=40, annual_wedding_fund_per_child=4_000),
         investments=investments(current_liquid_cash=900_000, annual_market_return=0.07,
@@ -79,8 +78,7 @@ def _lived_in_plan():
         retirement=RetirementProfile(current_age=30, partner_current_age=27, retirement_age=65),
         car=CarProfile(num_cars=2, next_purchase_years=[2, 12], replace_every_years=15),
         timeline_events=[
-            TimelineEvent(2, "Home", buy_home=True, new_home_price=600_000, new_home_down_payment=120_000,
-                          new_home_interest_rate=0.06),
+            TimelineEvent(2, "Home", buy="Next home", move_to="Next home"),
             TimelineEvent(2, "Wed", marriage=True), TimelineEvent(3, "Kid", new_child=True, extra_one_time_expense=9_000),
             TimelineEvent(4, "Trips", amounts={"annual_vacation": 12_000.0})],
         costs_year=2026, projection_years=30)
@@ -115,10 +113,10 @@ def test_costs_rise_from_their_entry_year_even_when_floating():
                             FailsafeAction(one_time_income=100.0, present_value=False))]), IN_2028)
     assert r.lifestyle.annual_vacation == pytest.approx(8_000 * 1.03 ** 2)
     assert r.lifestyle.annual_medical_oop == pytest.approx(3_000 * 1.05 ** 2)
-    assert r.housing.monthly_rent == pytest.approx(1_500 * 1.05 ** 2)
+    assert r.residence.monthly_rent == pytest.approx(1_500 * 1.05 ** 2)
     assert r.car.down_payment == pytest.approx(5_000 * 1.03 ** 2)
     assert r.timeline_events[3].amounts["annual_vacation"] == pytest.approx(12_000 * 1.03 ** 2)
-    assert r.timeline_events[0].new_home_price == pytest.approx(600_000 * 1.035 ** 3)   # Year 2 is now 2029
+    assert r.properties[0].price == pytest.approx(600_000 * 1.035 ** 3)   # Year 2 is now 2029
     assert r.timeline_events[2].extra_one_time_expense == pytest.approx(9_000 * 1.03 ** 4)
     assert [c.threshold for c in r.failsafes[0].conditions] == pytest.approx([100 * 1.03 ** 2, 0.5])
     assert r.failsafes[0].action.one_time_income == 100.0
@@ -181,31 +179,28 @@ def test_event_amounts_are_todays_dollars_grown_to_their_year():
         annual_inflation_rate=0.03, annual_home_appreciation_rate=0.035, annual_salary_growth_rate=0.04,
         partner_salary_growth_rate=0.05), timeline_events=[TimelineEvent(
             5, "All", income_change=100.0, partner_income_change=100.0, extra_one_time_expense=100.0,
-            extra_one_time_income=100.0, buy_home=True, new_home_price=100.0, new_home_down_payment=20.0)])
+            extra_one_time_income=100.0, buy="Next home", move_to="Next home")], properties=[home(100.0, 20.0, 0.065, name="Next home")])
     for opened in (date(2026, 6, 1), IN_2028):       # the same 2030 dollars whenever it is opened
         (e,) = resolve_plan(plan, opened).timeline_events
         assert (e.income_change, e.partner_income_change) == pytest.approx((100 * 1.04 ** 4, 100 * 1.05 ** 4))
         assert e.extra_one_time_expense == e.extra_one_time_income == pytest.approx(100 * 1.03 ** 4)
-        assert (e.new_home_price, e.new_home_down_payment) == pytest.approx((100 * 1.035 ** 4, 20 * 1.035 ** 4))
+        (h,) = resolve_plan(plan, opened).properties
+        assert (h.price, h.down_payment) == pytest.approx((100 * 1.035 ** 4, 20 * 1.035 ** 4))
 
 
 def test_future_home_is_taxed_on_its_price_in_the_purchase_year():
-    plan = _plan(housing=HousingProfile(0, 0, 0.0, is_renting=True, annual_property_tax_rate=0.01, annual_insurance=0,
-                                        annual_maintenance_rate=0.0), investments=investments(
+    plan = _plan(residence=Residence(), properties=[home(500_000, 500_000, 0.06, name="Next home", property_tax_rate=0.01, insurance=0, maintenance_rate=0.0)], investments=investments(
                      current_liquid_cash=2_000_000, annual_inflation_rate=0.03, annual_home_appreciation_rate=0.0),
-                 timeline_events=[TimelineEvent(5, "Home", buy_home=True, new_home_price=500_000,
-                                                new_home_down_payment=500_000, new_home_interest_rate=0.06)])
+                 timeline_events=[TimelineEvent(5, "Home", buy="Next home", move_to="Next home")])
     snaps = ProjectionEngine(resolve_plan(plan, date(2026, 6, 1))).run_deterministic()
     assert [snaps[i].annual_housing_cost for i in (4, 5)] == pytest.approx([5_000, 5_150])
 
 
 def test_hoa_starts_with_the_home_inflates_and_an_event_changes_it():
     def costs(hoa, amounts):
-        plan = _plan(costs_year=2026, housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=1_000,
-                                                             annual_rent_increase_rate=0.0, monthly_hoa=hoa),
+        plan = _plan(costs_year=2026, residence=Residence(monthly_rent=1_000, annual_rent_increase_rate=0.0), properties=[home(500_000, 100_000, 0.06, name="Next home", monthly_hoa=hoa)],
                      investments=investments(current_liquid_cash=2_000_000, annual_inflation_rate=0.03),
-                     timeline_events=[TimelineEvent(2, "Home", buy_home=True, new_home_price=500_000,
-                                                    new_home_down_payment=100_000, new_home_interest_rate=0.06),
+                     timeline_events=[TimelineEvent(2, "Home", buy="Next home", move_to="Next home"),
                                       TimelineEvent(4, "Fee change", amounts=amounts)])
         return [s.annual_housing_cost for s in ProjectionEngine(resolve_plan(plan, date(2026, 6, 1))).run_deterministic()[:5]]
     added = [a - b for a, b in zip(costs(100.0, {"monthly_hoa": 50.0}), costs(0.0, {}))]

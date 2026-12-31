@@ -16,11 +16,11 @@ import pytest
 
 from fintracker.config import load_plan
 from fintracker.models import (
-    FilingStatus, IncomeProfile, LifestyleProfile, RetirementProfile, State,
+    Residence, FilingStatus, IncomeProfile, LifestyleProfile, RetirementProfile, State,
     TimelineEvent,
 )
 from fintracker.projections import ProjectionEngine
-from tests.builders import make_plan, investments, renting_housing
+from tests.builders import make_plan, investments
 
 
 def _plans():
@@ -32,7 +32,7 @@ def _plans():
     # exercises deficit funding, HSA medical spend, and purchase funding together.
     plans["retired_medical"] = make_plan(
         income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
-        housing=renting_housing(monthly_rent=1_000),
+        residence=Residence(monthly_rent=1_000),
         lifestyle=LifestyleProfile(annual_medical_oop=8_000, medical_auto_scale=False,
                                    annual_vacation=20_000),
         investments=investments(current_liquid_cash=100_000,

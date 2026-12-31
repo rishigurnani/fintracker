@@ -18,13 +18,13 @@ import dataclasses
 import pytest
 from fintracker.constants import HSA_LIMIT_SINGLE, LIMIT_401K_CATCHUP
 from fintracker.models import (
-    FilingStatus, State,
-    IncomeProfile, HousingProfile, LifestyleProfile,
+    Residence, FilingStatus, State,
+    IncomeProfile, LifestyleProfile,
     InvestmentProfile, RetirementProfile, StrategyToggles, FinancialPlan, TimelineEvent,
 )
 from fintracker.projections import ProjectionEngine
 from fintracker.mortgage import MortgageCalculator
-from tests.builders import make_plan, investments, zero_lifestyle, renting_housing
+from tests.builders import make_plan, investments, zero_lifestyle, home, owning
 
 
 # ── Shared fixtures ────────────────────────────────────────────────────────────
@@ -33,7 +33,7 @@ def _simple_plan(**overrides) -> FinancialPlan:
     """Zero-inflation, zero-growth baseline for isolating one variable at a time."""
     return make_plan(**{
         "income": IncomeProfile(100_000, FilingStatus.SINGLE, State.TEXAS),
-        "housing": renting_housing(1_000),
+        "residence": Residence(monthly_rent=1_000),
         "lifestyle": LifestyleProfile(annual_vacation=0, monthly_other_recurring=0),
         "projection_years": 5,
         **overrides,
@@ -48,7 +48,7 @@ class TestDeficitSpending:
         """When expenses exceed income, the shortfall must come from brokerage."""
         plan = FinancialPlan(
             income=IncomeProfile(40_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(400_000, 80_000, 0.07),
+            **owning(400_000, 80_000, 0.07),
             lifestyle=LifestyleProfile(annual_vacation=5_000, monthly_other_recurring=1_000),
             investments=InvestmentProfile(
                 current_liquid_cash=300_000,
@@ -71,7 +71,7 @@ class TestDeficitSpending:
         """Brokerage decrease should equal exactly the deficit (with no market return)."""
         plan = _simple_plan(
             income=IncomeProfile(60_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(500_000, 100_000, 0.065),
+            **owning(500_000, 100_000, 0.065),
             lifestyle=LifestyleProfile(annual_vacation=6_000),
         )
         snaps = ProjectionEngine(plan).run_deterministic()
@@ -86,7 +86,7 @@ class TestDeficitSpending:
         """Positive breathing room with no market return grows brokerage exactly."""
         plan = _simple_plan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=2_000),
+            residence=Residence(monthly_rent=2_000),
             lifestyle=LifestyleProfile(annual_vacation=5_000),
         )
         snaps = ProjectionEngine(plan).run_deterministic()
@@ -100,10 +100,9 @@ class TestMortgagePaydown:
 
     @pytest.fixture
     def mortgage_plan(self):
-        housing = HousingProfile(500_000, 100_000, 0.065)
         return FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=housing,
+            **owning(500_000, 100_000, 0.065),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(
                 current_liquid_cash=200_000,
@@ -117,7 +116,7 @@ class TestMortgagePaydown:
 
     def test_matches_exact_schedule_all_years(self, mortgage_plan):
         """Engine mortgage balance must match exact amortization within $2 for every year."""
-        housing = mortgage_plan.housing
+        housing, = mortgage_plan.properties
         calc = MortgageCalculator(housing)
         sched = calc.full_schedule()
         exact = {row.year: row.balance for row in sched if row.month % 12 == 0}
@@ -134,7 +133,7 @@ class TestMortgagePaydown:
 
     def test_home_equity_uses_end_of_year_balance(self, mortgage_plan):
         """Equity = home_value - end-of-year balance (not start-of-year)."""
-        housing = mortgage_plan.housing
+        housing, = mortgage_plan.properties
         calc = MortgageCalculator(housing)
         sched = calc.full_schedule()
         exact = {row.year: row.balance for row in sched if row.month % 12 == 0}
@@ -149,7 +148,7 @@ class TestMortgagePaydown:
         """Buying a home via timeline event also uses exact schedule."""
         plan = FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=2_000),
+            residence=Residence(monthly_rent=2_000), properties=[home(500_000, 100_000, 0.065, name="Next home")],
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(
                 current_liquid_cash=300_000,
@@ -159,13 +158,11 @@ class TestMortgagePaydown:
             ),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
             timeline_events=[
-                TimelineEvent(year=2, description="Buy", buy_home=True,
-                              new_home_price=500_000, new_home_down_payment=100_000,
-                              new_home_interest_rate=0.065, sell_current_home=False),
+                TimelineEvent(year=2, description="Buy", buy="Next home", move_to="Next home"),
             ],
             projection_years=10,
         )
-        new_housing = HousingProfile(500_000, 100_000, 0.065)
+        new_housing = home(500_000, 100_000, 0.065)
         calc = MortgageCalculator(new_housing)
         sched = calc.full_schedule()
         exact = {row.year: row.balance for row in sched if row.month % 12 == 0}
@@ -187,7 +184,7 @@ class TestChildcare:
     def _childcare_plan(self, events=None, inflation=0.03):
         return FinancialPlan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=1_500),
+            residence=Residence(monthly_rent=1_500),
             lifestyle=LifestyleProfile(
                 monthly_childcare=2_500,
                 num_children=0,
@@ -244,7 +241,7 @@ class TestChildcare:
         # Use monthly_rent=0 so lifestyle == childcare with nothing to subtract.
         plan = FinancialPlan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(
                 monthly_childcare=2_500, num_children=0,
                 annual_vacation=0, monthly_other_recurring=0,
@@ -318,7 +315,7 @@ class TestExpenseInflation:
                 annual_inflation_rate=0.04,
                 annual_salary_growth_rate=0.0,
             ),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
         )
         snaps = ProjectionEngine(plan).run_deterministic()
         for s in snaps:
@@ -329,7 +326,7 @@ class TestExpenseInflation:
 
     def test_rent_inflates_each_year(self):
         plan = _simple_plan(
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=2_000),
+            residence=Residence(monthly_rent=2_000),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -354,7 +351,7 @@ class TestNetWorthIntegrity:
         """NW must always equal retirement + brokerage + home_equity + hsa."""
         plan = FinancialPlan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.GEORGIA),
-            housing=HousingProfile(400_000, 80_000, 0.065),
+            **owning(400_000, 80_000, 0.065),
             lifestyle=LifestyleProfile(annual_vacation=5_000, annual_medical_oop=3_000),
             investments=InvestmentProfile(
                 current_liquid_cash=100_000, current_retirement_balance=50_000,
@@ -378,7 +375,7 @@ class TestNetWorthIntegrity:
     def test_home_equity_never_negative(self):
         plan = FinancialPlan(
             income=IncomeProfile(80_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(400_000, 40_000, 0.07),  # 10% down, high rate
+            **owning(400_000, 40_000, 0.07),  # 10% down, high rate
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(
                 current_liquid_cash=100_000, annual_market_return=0.0,
@@ -401,11 +398,7 @@ class TestMortgagePayoff:
         # 15-yr loan; property tax + maintenance + insurance = 400k*2% + 2k = 10k/yr.
         return FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(
-                400_000, 80_000, 0.065, loan_term_years=15,
-                annual_property_tax_rate=0.01, annual_maintenance_rate=0.01,
-                annual_insurance=2_000,
-            ),
+            **owning(400_000, 80_000, 0.065, loan_term_years=15, property_tax_rate=0.01, maintenance_rate=0.01, insurance=2_000),
             lifestyle=LifestyleProfile(
                 annual_vacation=0, monthly_other_recurring=0,
                 annual_medical_oop=0, medical_auto_scale=False, num_pets=0,
@@ -513,7 +506,7 @@ class TestMedicalScaling:
         """Projection engine must call scaled_medical_oop correctly at each year."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(
                 annual_medical_oop=3_000, medical_auto_scale=True,
                 medical_spouse_multiplier=2.0, medical_per_child_annual=1_500,
@@ -586,7 +579,7 @@ class TestMarriageEvent:
         marriage and the stated amount (under the family cap) after marriage."""
         plan = FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.GEORGIA),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_medical_oop=0, medical_auto_scale=False,
                                        annual_vacation=0, monthly_other_recurring=0),
             investments=InvestmentProfile(current_liquid_cash=200_000,
@@ -634,7 +627,7 @@ class TestMaximizeContributions:
         This was the bug that caused liquid assets to go negative unexpectedly."""
         plan = FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=200_000,
                                           annual_401k_contribution=23_000,
@@ -651,7 +644,7 @@ class TestMaximizeContributions:
         """REGRESSION: maximize_hsa=True must NOT override stated contribution."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=200_000,
                                           annual_hsa_contribution=3_000,
@@ -667,7 +660,7 @@ class TestMaximizeContributions:
         """User who explicitly sets 30500 gets 30500 — IRS cap does not cut below stated."""
         plan = FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=200_000,
                                           annual_401k_contribution=30_500,
@@ -683,7 +676,7 @@ class TestMaximizeContributions:
         """Engine must not allow contributions above IRS limits even if user states more."""
         plan = FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=200_000,
                                           annual_401k_contribution=99_000,  # above IRS limit
@@ -701,7 +694,7 @@ class TestMaximizeContributions:
         """maximize_hsa=False means HSA not used at all, even if amount is set."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=200_000,
                                           annual_hsa_contribution=4_150,
@@ -720,7 +713,7 @@ class TestMaximizeContributions:
         def make(maximize):
             return FinancialPlan(
                 income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-                housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+                residence=Residence(monthly_rent=0),
                 lifestyle=LifestyleProfile(),
                 investments=InvestmentProfile(current_liquid_cash=100_000,
                                               annual_401k_contribution=23_000,
@@ -795,7 +788,7 @@ class TestMultipleEventsSameYear:
     def test_marriage_and_home_purchase_same_year(self):
         plan = FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.GEORGIA),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=1_450),
+            residence=Residence(monthly_rent=1_450), properties=[home(650_000, 130_000, 0.068, name="Next home")],
             lifestyle=LifestyleProfile(annual_medical_oop=3_000, medical_auto_scale=True,
                                        medical_spouse_multiplier=2.0, medical_per_child_annual=1_500,
                                        annual_vacation=5_000, monthly_other_recurring=500),
@@ -804,9 +797,7 @@ class TestMultipleEventsSameYear:
                                           annual_inflation_rate=0.0, annual_salary_growth_rate=0.0),
             strategies=StrategyToggles(maximize_hsa=True, maximize_401k=True),
             timeline_events=[
-                TimelineEvent(year=1, description='Buy', buy_home=True, new_home_price=650_000,
-                              new_home_down_payment=130_000, new_home_interest_rate=0.068,
-                              sell_current_home=False),
+                TimelineEvent(year=1, description='Buy', buy="Next home", move_to="Next home"),
                 TimelineEvent(year=1, description='Marry', marriage=True),
                 TimelineEvent(year=1, description='Wedding', extra_one_time_expense=25_000),
             ],
@@ -830,11 +821,12 @@ class TestMultipleEventsSameYear:
 
 class TestClosingCosts:
 
-    def _plan(self, events, liquid=200_000, brokerage=300_000):
+    def _plan(self, events, homes=(), liquid=200_000, brokerage=300_000):
         return make_plan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=renting_housing(1_000),
+            residence=Residence(monthly_rent=1_000),
             investments=investments(current_liquid_cash=liquid, current_brokerage_balance=brokerage),
+            properties=list(homes),
             timeline_events=events,
             projection_years=3,
         )
@@ -844,17 +836,13 @@ class TestClosingCosts:
         rate = 0.02
         price = 650_000
         plan_with = self._plan([TimelineEvent(
-            year=1, description="Buy", buy_home=True,
-            new_home_price=price, new_home_down_payment=130_000,
-            new_home_interest_rate=0.065, sell_current_home=False,
+            year=1, description="Buy", buy="Next home", move_to="Next home",
             buyer_closing_cost_rate=rate,
-        )])
+        )], homes=[home(price, 130_000, 0.065, name="Next home")])
         plan_without = self._plan([TimelineEvent(
-            year=1, description="Buy", buy_home=True,
-            new_home_price=price, new_home_down_payment=130_000,
-            new_home_interest_rate=0.065, sell_current_home=False,
+            year=1, description="Buy", buy="Next home", move_to="Next home",
             buyer_closing_cost_rate=0.0,
-        )])
+        )], homes=[home(price, 130_000, 0.065, name="Next home")])
         s_with = ProjectionEngine(plan_with).run_deterministic()
         s_without = ProjectionEngine(plan_without).run_deterministic()
         diff = s_without[0].brokerage_balance - s_with[0].brokerage_balance
@@ -863,25 +851,19 @@ class TestClosingCosts:
     def test_buyer_closing_zero_no_extra_deduction(self):
         """Setting buyer_closing_cost_rate=0 charges nothing beyond the down payment."""
         plan_zero = self._plan([TimelineEvent(
-            year=1, description="Buy", buy_home=True,
-            new_home_price=500_000, new_home_down_payment=100_000,
-            new_home_interest_rate=0.065, sell_current_home=False,
+            year=1, description="Buy", buy="Next home", move_to="Next home",
             buyer_closing_cost_rate=0.0,
-        )])
+        )], homes=[home(500_000, 100_000, 0.065, name="Next home")])
         plan_two = self._plan([TimelineEvent(
-            year=1, description="Buy", buy_home=True,
-            new_home_price=500_000, new_home_down_payment=100_000,
-            new_home_interest_rate=0.065, sell_current_home=False,
+            year=1, description="Buy", buy="Next home", move_to="Next home",
             buyer_closing_cost_rate=0.02,
-        )])
+        )], homes=[home(500_000, 100_000, 0.065, name="Next home")])
         s0 = ProjectionEngine(plan_zero).run_deterministic()
         s2 = ProjectionEngine(plan_two).run_deterministic()
         assert s0[0].brokerage_balance > s2[0].brokerage_balance
 
     def test_default_buyer_closing_rate_is_two_pct(self):
-        ev = TimelineEvent(year=1, description="Buy", buy_home=True,
-                           new_home_price=500_000, new_home_down_payment=100_000,
-                           new_home_interest_rate=0.065)
+        ev = TimelineEvent(year=1, description="Buy", buy="Next home", move_to="Next home")
         assert ev.buyer_closing_cost_rate == pytest.approx(0.02)
 
     def test_seller_closing_rate_configurable(self):
@@ -889,7 +871,7 @@ class TestClosingCosts:
         def owned_plan(seller_rate):
             return FinancialPlan(
                 income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-                housing=HousingProfile(400_000, 100_000, 0.065),
+                **owning(400_000, 100_000, 0.065, more=[home(500_000, 100_000, 0.065, name="Next home")]),
                 lifestyle=LifestyleProfile(),
                 investments=InvestmentProfile(
                     current_liquid_cash=50_000,
@@ -899,9 +881,7 @@ class TestClosingCosts:
                 ),
                 strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
                 timeline_events=[TimelineEvent(
-                    year=2, description="Sell+Buy", buy_home=True,
-                    new_home_price=500_000, new_home_down_payment=100_000,
-                    new_home_interest_rate=0.065, sell_current_home=True,
+                    year=2, description="Sell+Buy", sell="Home", buy="Next home", move_to="Next home",
                     seller_closing_cost_rate=seller_rate,
                     buyer_closing_cost_rate=0.0,
                 )],
@@ -916,16 +896,14 @@ class TestClosingCosts:
         assert 5_000 < diff < 15_000, f"Expected ~8k diff, got {diff:.0f}"
 
     def test_default_seller_closing_rate_is_six_pct(self):
-        ev = TimelineEvent(year=1, description="Sell", buy_home=True,
-                           new_home_price=500_000, new_home_down_payment=100_000,
-                           new_home_interest_rate=0.065, sell_current_home=True)
+        ev = TimelineEvent(year=1, description="Sell", buy="Next home", move_to="Next home")
         assert ev.seller_closing_cost_rate == pytest.approx(0.06)
 
     def test_both_closing_costs_applied_on_upsize(self):
         """Upsizing: buyer pays closing on new home AND seller pays closing on old home."""
         plan_both = FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(400_000, 100_000, 0.065),
+            **owning(400_000, 100_000, 0.065, more=[home(600_000, 120_000, 0.065, name="Next home")]),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(
                 current_liquid_cash=50_000,
@@ -936,9 +914,7 @@ class TestClosingCosts:
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
             timeline_events=[TimelineEvent(
                 year=2, description="Upsize",
-                buy_home=True, sell_current_home=True,
-                new_home_price=600_000, new_home_down_payment=120_000,
-                new_home_interest_rate=0.065,
+                sell="Home", buy="Next home", move_to="Next home",
                 buyer_closing_cost_rate=0.02,
                 seller_closing_cost_rate=0.06,
             )],
@@ -970,7 +946,7 @@ class TestBuyerClosingCosts:
     def _buy_plan(self, buyer_rate, liquid=300_000):
         return FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0), properties=[home(650_000, 130_000, 0.068, name="Next home")],
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(
                 current_liquid_cash=liquid, annual_market_return=0.0,
@@ -979,9 +955,7 @@ class TestBuyerClosingCosts:
             ),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
             timeline_events=[TimelineEvent(
-                year=1, description="Buy", buy_home=True,
-                new_home_price=650_000, new_home_down_payment=130_000,
-                new_home_interest_rate=0.068, sell_current_home=False,
+                year=1, description="Buy", buy="Next home", move_to="Next home",
                 buyer_closing_cost_rate=buyer_rate,
             )],
             projection_years=2,
@@ -1006,9 +980,7 @@ class TestBuyerClosingCosts:
 
     def test_default_rate_is_2pct(self):
         """TimelineEvent default buyer_closing_cost_rate must be 0.02."""
-        ev = TimelineEvent(year=1, description="Buy", buy_home=True,
-                           new_home_price=500_000, new_home_down_payment=100_000,
-                           new_home_interest_rate=0.065)
+        ev = TimelineEvent(year=1, description="Buy", buy="Next home", move_to="Next home")
         assert ev.buyer_closing_cost_rate == pytest.approx(0.02)
 
 
@@ -1017,7 +989,7 @@ class TestSellerClosingCosts:
     def _sell_plan(self, seller_rate):
         return FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(300_000, 100_000, 0.065),
+            **owning(300_000, 100_000, 0.065, more=[home(500_000, 100_000, 0.065, name="Next home")]),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(
                 current_liquid_cash=200_000, annual_market_return=0.0,
@@ -1026,9 +998,7 @@ class TestSellerClosingCosts:
             ),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
             timeline_events=[TimelineEvent(
-                year=2, description="Sell+Buy", buy_home=True,
-                new_home_price=500_000, new_home_down_payment=100_000,
-                new_home_interest_rate=0.065, sell_current_home=True,
+                year=2, description="Sell+Buy", sell="Home", buy="Next home", move_to="Next home",
                 seller_closing_cost_rate=seller_rate, buyer_closing_cost_rate=0.0,
             )],
             projection_years=3,
@@ -1047,16 +1017,14 @@ class TestSellerClosingCosts:
         s = ProjectionEngine(self._sell_plan(0.00)).run_deterministic()
         # With 0% seller rate, all equity should come back
         appreciated = 300_000 * 1.035
-        calc = MortgageCalculator(HousingProfile(300_000, 100_000, 0.065))
+        calc = MortgageCalculator(home(300_000, 100_000, 0.065))
         exact = {r.year: r.balance for r in calc.full_schedule() if r.month % 12 == 0}
         full_equity = appreciated - exact[1]
         expected_yr2 = s[0].brokerage_balance + full_equity - 100_000 + s[1].annual_breathing_room
         assert abs(s[1].brokerage_balance - expected_yr2) < 2
 
     def test_default_seller_rate_is_6pct(self):
-        ev = TimelineEvent(year=1, description="Sell", buy_home=True,
-                           new_home_price=500_000, new_home_down_payment=100_000,
-                           new_home_interest_rate=0.065, sell_current_home=True)
+        ev = TimelineEvent(year=1, description="Sell", buy="Next home", move_to="Next home")
         assert ev.seller_closing_cost_rate == pytest.approx(0.06)
 
 
@@ -1075,7 +1043,7 @@ class TestBrokerageBalance:
         """current_brokerage_balance must be added to the starting brokerage pool."""
         plan = FinancialPlan(
             income=IncomeProfile(100_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(
                 current_liquid_cash=20_000,
@@ -1097,7 +1065,7 @@ class TestBrokerageBalance:
         def make(brokerage):
             return FinancialPlan(
                 income=IncomeProfile(100_000, FilingStatus.SINGLE, State.TEXAS),
-                housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+                residence=Residence(monthly_rent=0),
                 lifestyle=LifestyleProfile(),
                 investments=InvestmentProfile(
                     current_liquid_cash=20_000,
@@ -1131,7 +1099,7 @@ class TestChildcareWithFutureChildren:
         even though num_children starts at 0."""
         plan = FinancialPlan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(
                 monthly_childcare=2_500,
                 num_children=0,          # no children today
@@ -1161,7 +1129,7 @@ class TestChildcareWithFutureChildren:
         cost $0 in childcare — this must be visible, not silently wrong."""
         plan = FinancialPlan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(
                 monthly_childcare=0,     # not set — the bug scenario
                 num_children=0,
@@ -1201,7 +1169,7 @@ class TestDualIncome:
                 filing_status=FilingStatus.MARRIED_FILING_JOINTLY,
                 state=State.TEXAS,
             ),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(
                 current_liquid_cash=100_000,
@@ -1263,7 +1231,7 @@ class TestDualIncome:
         ).run_deterministic()
         single = ProjectionEngine(FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.MARRIED_FILING_JOINTLY, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=100_000, annual_401k_contribution=0,
                                           annual_market_return=0.0, annual_inflation_rate=0.0,
@@ -1324,7 +1292,7 @@ class TestRealisticScenario:
         plan = FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.GEORGIA,
                                  spouse_gross_annual_income=0),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=1_450),
+            residence=Residence(monthly_rent=1_450), properties=[home(600_000, 130_000, 0.068, name="Next home")],
             lifestyle=LifestyleProfile(
                 monthly_childcare=2_500, num_children=0, num_pets=1,
                 annual_pet_cost=2_500, annual_medical_oop=3_000,
@@ -1345,9 +1313,7 @@ class TestRealisticScenario:
             ),
             strategies=StrategyToggles(maximize_hsa=True, maximize_401k=True),
             timeline_events=[
-                TimelineEvent(year=1, description="Buy home", buy_home=True,
-                              new_home_price=600_000, new_home_down_payment=130_000,
-                              new_home_interest_rate=0.068, sell_current_home=False,
+                TimelineEvent(year=1, description="Buy home", buy="Next home", move_to="Next home",
                               buyer_closing_cost_rate=0.02),
                 TimelineEvent(year=1, description="Get married", marriage=True,
                               extra_one_time_expense=13_000),

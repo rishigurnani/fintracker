@@ -43,7 +43,6 @@ class _Year(NamedTuple):
     state: EngineState
     snap: YearlySnapshot
     calendar: int
-    owned_home: bool        # at the start of the year
     kid_cars_before: int
 
     @property
@@ -89,13 +88,11 @@ def _setting(name: str, v: float) -> str:
 
 def _event_detail(ev: TimelineEvent, y: _Year) -> str:
     parts = []
-    if ev.buy_home:
-        price, down = y.state.home_price_ref, ev.new_home_down_payment or y.state.home_price_ref * 0.20
-        parts.append(f"Pay at most {_usd(price)}, with {_usd(down)} down at "
-                     f"{y.state.mortgage_interest_rate:.2%} or lower, "
-                     f"plus {_usd(price * ev.buyer_closing_cost_rate)} in closing costs")
-        if ev.sell_current_home and y.owned_home:
-            parts.append("Sell your current home")
+    for home in [h.terms for h in y.state.homes if h.terms.name == ev.buy]:
+        parts.append(f"Pay at most {_usd(home.price)}, with {_usd(home.down_payment)} down at "
+                     f"{home.interest_rate:.2%} or lower, "
+                     f"plus {_usd(home.price * ev.buyer_closing_cost_rate)} in closing costs")
+    parts += [f"{verb} {name}" for verb, name in (("Sell", ev.sell), ("Move to", ev.move_to)) if name]
     parts += _filled((("Your pay: {} a year", ev.income_change), ("Partner's pay: {} a year", ev.partner_income_change),
                       ("Spend at most {}", ev.extra_one_time_expense or None),
                       ("Bring in {}", ev.extra_one_time_income or None)))
@@ -135,7 +132,7 @@ def _once(y: _Year) -> Iterator[Decision]:
         if ev.marriage:
             yield Decision("once", "beneficiaries", "Review beneficiaries on your 401(k), pension and brokerage",
                            "After the wedding. These usually go to whoever is named on the account, even if a will says otherwise")
-    if plan.income.state == State.GEORGIA and any(ev.buy_home for ev in plan.events_for_year(year - 1)):
+    if plan.income.state == State.GEORGIA and any(ev.move_to not in (None, "rent") for ev in plan.events_for_year(year - 1)):
         yield Decision("once", "homestead", "Apply for the homestead exemption with your county",
                        "Lowers property tax on the home you live in. Apply once per home",
                        Deadline(date(y.calendar, 4, 1), "Georgia's cutoff to lower this year's property tax, "
@@ -249,7 +246,7 @@ def _limits(y: _Year) -> Iterator[Decision]:
                  else state.num_children * lif.monthly_childcare)
     vacation = state.vacation_override if state.vacation_override is not None else y.nominal(lif.annual_vacation)
     for key, label, amount, per in (
-            ("rent", "Rent", state.monthly_rent if state.is_renting else 0, "month"),
+            ("rent", "Rent", 0 if state.live_in else state.monthly_rent, "month"),
             ("vacation", "Vacation", vacation * smile, "year"),
             ("other", "Other recurring spending", y.nominal(lif.monthly_other_recurring) * smile, "month"),
             ("pet_costs", "Pets", y.nominal(state.num_pets * lif.annual_pet_cost) * smile * has_pets, "year"),
@@ -320,16 +317,16 @@ def _decisions_from(plan: FinancialPlan, first_year: int) -> list[Decision]:
                      partner_current_age=first_year - partner.year if partner else None)
     resolved = resolve_plan(replace(plan, retirement=rp), date(first_year, 1, 1))
     engine = ProjectionEngine(resolved)
-    owned, kid_cars, out = not engine._initial_state().is_renting, 0, []
+    kid_cars, out = 0, []
     for state, snap in engine.iter_years():
-        y = _Year(engine, resolved, state, snap, first_year + snap.year - 1, owned, kid_cars)
+        y = _Year(engine, resolved, state, snap, first_year + snap.year - 1, kid_cars)
         seen: dict[str, int] = {}
         for group in (_once, _yearly, _limits, _watch):
             for d in group(y):
                 seen[d.key] = seen.get(d.key, 0) + 1
                 key = d.key if seen[d.key] == 1 else f"{d.key} ({seen[d.key]})"   # same name twice in a year
                 out.append(_with_deadline(replace(d, key=key, year=y.calendar), plan.deadlines))
-        owned, kid_cars = not state.is_renting, len(state.kid_car_loans)
+        kid_cars = len(state.kid_car_loans)
     return out
 
 

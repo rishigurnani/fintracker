@@ -14,7 +14,7 @@ from typing import Optional
 
 from fintracker.constants import dollars_401k, limit_401k, tax_index
 from fintracker.failsafes import _FS_RATIO_METRICS
-from fintracker.models import CarProfile, FailsafeCondition, FinancialPlan, InvestmentProfile, TimelineEvent
+from fintracker.models import CarProfile, FailsafeCondition, FinancialPlan, InvestmentProfile, Property, TimelineEvent
 
 # Every plan field that counts from Year 1. Add new ones here.
 _YEAR_FIELDS = {"projection_years", "year", "child_birth_year_override", "start_year", "end_year",
@@ -24,7 +24,7 @@ _HEALTH_COSTS = {"annual_medical_oop", "medical_per_child_annual", "annual_healt
                  "annual_self_ltc_cost", "annual_medicare_premium"}
 _COSTS = {"annual_pet_cost", "annual_disability_insurance_premium", "annual_life_insurance_premium",
           "annual_vacation", "monthly_other_recurring", "annual_parent_care_cost", "monthly_childcare",
-          "monthly_cost", "annual_insurance", "annual_cost_per_child", "desired_annual_income", "car_price",
+          "monthly_cost", "insurance", "annual_cost_per_child", "desired_annual_income", "car_price",
           "annual_insurance_per_car", "annual_maintenance_per_car", "annual_fuel_per_car",
           "annual_registration_per_car", "threshold", "partner_income", "primary_income",
           "monthly_hoa", "one_time_income", "one_time_expense", "residual_value", "initial_investment", "annual_revenue"}
@@ -33,7 +33,6 @@ _PAY_CHANGES = dict(income_change=None, partner_income_change=None, stop_working
                     partner_stop_working=False, partner_resume_working=False)
 # The rate that grows each today's-dollar event amount to the event's year.
 _EVENT_GROWTH = {
-    "annual_home_appreciation_rate": ("new_home_price", "new_home_down_payment", "home_price_override"),
     "annual_salary_growth_rate": ("income_change",), "partner_salary_growth_rate": ("partner_income_change",),
     "annual_inflation_rate": ("extra_one_time_expense", "extra_one_time_income")}
 _STALE_AFTER_DAYS = 92   # about 3 months
@@ -92,6 +91,12 @@ def _event_year_dollars(ev: TimelineEvent, inv: InvestmentProfile, years: int) -
                           for rate, names in _EVENT_GROWTH.items() for name in names if getattr(ev, name)})
 
 
+def _purchase_dollars(home: Property, years: int, inv: InvestmentProfile) -> Property:
+    """A home bought by an event, at that year's price: today's dollars grown over the ``years`` since entered."""
+    growth = (1 + inv.annual_home_appreciation_rate) ** years
+    return replace(home, price=home.price * growth, down_payment=home.down_payment * growth)
+
+
 def _lasting_part(ev: TimelineEvent) -> TimelineEvent:
     if ev.year >= 1:
         return ev
@@ -111,7 +116,10 @@ def resolve_plan(plan: FinancialPlan, today: Optional[date] = None) -> Financial
                        lambda _, name, value: value - n if name in _YEAR_FIELDS else value)
     since_entry = today.year - (plan.costs_year or today.year)
     events = [_event_year_dollars(e, plan.investments, since_entry + e.year - 1) for e in shifted.timeline_events]
-    return replace(shifted, lock_to_reference=False, reference_year=today.year, costs_year=None,
+    buying = {e.buy: since_entry + e.year - 1 for e in events}
+    homes = [_purchase_dollars(h, buying[h.name], plan.investments) if h.name in buying and not h.bought else h
+             for h in shifted.properties]
+    return replace(shifted, properties=homes, lock_to_reference=False, reference_year=today.year, costs_year=None,
                    projection_years=max(1, shifted.projection_years),
                    timeline_events=[_lasting_part(e) for e in events])
 

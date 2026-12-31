@@ -11,24 +11,22 @@ only realized gain in the sale year is the home sale, making the tax exact.
 import pytest
 
 from fintracker.models import (
-    FilingStatus, HousingProfile, IncomeProfile, State, StrategyToggles, TimelineEvent,
+    FilingStatus, IncomeProfile, State, StrategyToggles, TimelineEvent,
 )
 from fintracker.projections import ProjectionEngine
-from tests.builders import make_plan, investments, zero_lifestyle
+from tests.builders import home, owning, make_plan, investments, zero_lifestyle
 
 
 def _home_sale_plan(filing_status, appreciation, basis=400_000, income=100_000):
     """Owns a `basis` home outright, sells and downsizes in year 10."""
     return make_plan(
         income=IncomeProfile(income, filing_status, State.TEXAS),
-        housing=HousingProfile(basis, basis, 0.0),           # owned, cash, no mortgage
+        **owning(basis, basis, 0.0, more=[home(100_000, 100_000, 0.0, name="Next home")]),           # owned, cash, no mortgage
         lifestyle=zero_lifestyle(),
         investments=investments(current_liquid_cash=800_000, current_brokerage_balance=0,
                                 annual_market_return=0.0, annual_home_appreciation_rate=appreciation),
         strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
-        timeline_events=[TimelineEvent(year=10, description="downsize", buy_home=True,
-                                       new_home_price=100_000, new_home_down_payment=100_000,
-                                       new_home_interest_rate=0.0, sell_current_home=True,
+        timeline_events=[TimelineEvent(year=10, description="downsize", sell="Home", buy="Next home", move_to="Next home",
                                        seller_closing_cost_rate=0.06, buyer_closing_cost_rate=0.0)],
         projection_years=10,
     )

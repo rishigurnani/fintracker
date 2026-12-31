@@ -2,9 +2,11 @@
 import dataclasses
 
 import pytest
+from fintracker.constants import TAX_YEAR
+from tests.builders import home
 from fintracker.models import (
-    FilingStatus, State,
-    IncomeProfile, HousingProfile, LifestyleProfile,
+    Property, Residence, FilingStatus, State,
+    IncomeProfile, LifestyleProfile,
     InvestmentProfile, StrategyToggles, FinancialPlan, TimelineEvent,
 )
 
@@ -29,17 +31,12 @@ def mfj_income_ga() -> IncomeProfile:
 
 
 @pytest.fixture
-def standard_housing() -> HousingProfile:
-    return HousingProfile(
-        home_price=400_000,
-        down_payment=80_000,   # 20% — no PMI
-        interest_rate=0.065,
-        loan_term_years=30,
-    )
+def standard_housing() -> Property:
+    return home(bought=TAX_YEAR, price=400_000, down_payment=80_000, interest_rate=0.065, loan_term_years=30)
 
 
 @pytest.fixture
-def low_down_housing(standard_housing) -> HousingProfile:
+def low_down_housing(standard_housing) -> Property:
     """standard_housing but under 20% down (10%) — triggers PMI."""
     return dataclasses.replace(standard_housing, down_payment=40_000)
 
@@ -93,7 +90,7 @@ def simple_plan(
 ) -> FinancialPlan:
     return FinancialPlan(
         income=single_income_ga,
-        housing=standard_housing,
+        properties=[standard_housing], residence=Residence(standard_housing.name),
         lifestyle=standard_lifestyle,
         investments=standard_investments,
         strategies=all_strategies_on,

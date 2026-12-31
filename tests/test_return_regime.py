@@ -7,10 +7,10 @@ still overrides both (variability is modelled there).
 import pytest
 
 from fintracker.models import (
-    FilingStatus, IncomeProfile, RetirementProfile, State,
+    Residence, FilingStatus, IncomeProfile, RetirementProfile, State,
 )
 from fintracker.projections import ProjectionEngine
-from tests.builders import make_plan, investments, renting_housing, zero_lifestyle
+from tests.builders import make_plan, investments, zero_lifestyle
 
 
 def _idle_plan(current_age, retirement_age, market, post_ret, years=2):
@@ -18,7 +18,7 @@ def _idle_plan(current_age, retirement_age, market, post_ret, years=2):
     by the investment-return regime under test."""
     return make_plan(
         income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
-        housing=renting_housing(monthly_rent=0),
+        residence=Residence(monthly_rent=0),
         lifestyle=zero_lifestyle(),
         investments=investments(current_liquid_cash=0, current_retirement_balance=1_000_000,
                                 annual_market_return=market),

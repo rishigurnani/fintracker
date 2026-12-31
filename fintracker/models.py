@@ -95,37 +95,44 @@ class IncomeProfile:
 # ---------------------------------------------------------------------------
 
 @dataclass
-class HousingProfile:
-    """Home-purchase / mortgage parameters, or renting configuration."""
-    home_price: float
+class Property:
+    """A home you own or will buy. ``price`` is what you paid if ``bought`` is set; otherwise it is
+    today's dollars, for a home an event buys later (timeline.resolve_plan grows it to that year)."""
+    name: str
+    price: float
     down_payment: float
     interest_rate: float
+    bought: Optional[int] = None    # calendar year, for a home you already own
     loan_term_years: int = 30
-    annual_property_tax_rate: float = 0.012
-    annual_insurance: float = 2_000
-    annual_maintenance_rate: float = 0.01
-    pmi_annual_rate: float = 0.005
+    property_tax_rate: float = 0.012
+    insurance: float = 2_000
+    maintenance_rate: float = 0.01
+    pmi_rate: float = 0.005
     monthly_hoa: float = 0.0
-    is_renting: bool = False
-    monthly_rent: float = 0.0
-    annual_rent_increase_rate: float = 0.03
 
     @property
     def down_payment_pct(self) -> float:
-        return self.down_payment / self.home_price if self.home_price else 0.0
+        return self.down_payment / self.price if self.price else 0.0
 
     @property
     def loan_amount(self) -> float:
-        return max(0.0, self.home_price - self.down_payment)
+        return max(0.0, self.price - self.down_payment)
 
     @property
     def requires_pmi(self) -> bool:
-        return self.down_payment_pct < 0.20 and not self.is_renting
+        return self.down_payment_pct < 0.20
 
-    def annual_carrying_cost(self, home_price: float) -> float:
+    def annual_carrying_cost(self, price: float) -> float:
         """What owning a home at this price costs a year besides the loan: tax, upkeep, insurance and HOA."""
-        return (home_price * (self.annual_property_tax_rate + self.annual_maintenance_rate)
-                + self.annual_insurance + self.monthly_hoa * 12)
+        return price * (self.property_tax_rate + self.maintenance_rate) + self.insurance + self.monthly_hoa * 12
+
+
+@dataclass
+class Residence:
+    """Where you live: one of your properties, or a rental."""
+    live_in: Optional[str] = None    # a property's name; None = renting
+    monthly_rent: float = 0.0
+    annual_rent_increase_rate: float = 0.03
 
 
 # ---------------------------------------------------------------------------
@@ -769,7 +776,7 @@ class Deadline:
 
 @dataclass
 class TimelineEvent:
-    """A life event that changes financial inputs in a given year. In a saved plan its home prices, pay and
+    """A life event that changes financial inputs in a given year. In a saved plan its pay and
     one-time amounts are today's dollars; timeline.resolve_plan grows them to the event's year."""
     year: int
     description: str
@@ -795,15 +802,12 @@ class TimelineEvent:
     start_parent_care: bool = False
     stop_parent_care: bool = False
 
-    # Home purchase
-    buy_home: bool = False
-    new_home_price: Optional[float] = None
-    new_home_down_payment: Optional[float] = None
-    new_home_interest_rate: Optional[float] = None
-    sell_current_home: bool = True
+    # Homes, by property name. Buying or selling one never moves you or touches another.
+    buy: Optional[str] = None
+    sell: Optional[str] = None          # selling the one you live in without a move_to means renting
+    move_to: Optional[str] = None       # a property you own, or "rent"
     buyer_closing_cost_rate: float = 0.02
     seller_closing_cost_rate: float = 0.06
-    home_price_override: Optional[float] = None  # back-compat alias
 
     # One-off cash flows
     extra_one_time_expense: float = 0.0
@@ -894,9 +898,10 @@ class Failsafe:
 class FinancialPlan:
     """Everything needed to run a full projection."""
     income: IncomeProfile
-    housing: HousingProfile
     lifestyle: LifestyleProfile
     investments: InvestmentProfile
+    properties: list[Property] = field(default_factory=list)
+    residence: Residence = field(default_factory=Residence)
     strategies: StrategyToggles = field(default_factory=StrategyToggles)
     timeline_events: list[TimelineEvent] = field(default_factory=list)
     failsafes: list[Failsafe] = field(default_factory=list)

@@ -17,7 +17,7 @@ from plotly.subplots import make_subplots
 
 from fintracker.models import (
     FilingStatus, State,
-    IncomeProfile, HousingProfile, LifestyleProfile,
+    IncomeProfile, Property, Residence, LifestyleProfile,
     BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile, EmployerMatch, MatchTier,
     InvestmentProfile, StrategyToggles, FinancialPlan, TimelineEvent,
     Failsafe, FailsafeCondition, FailsafeAction,
@@ -215,6 +215,8 @@ def _spec_input(key: str, value, name: str, cast, default, *_):
     label = _label(name)
     if cast is bool:
         return st.toggle(label, key=_seed(key, value))
+    if cast is str:
+        return st.text_input(label, key=_seed(key, value))
     if cast is config._date:
         return st.date_input(label, value=None, key=_seed(key, value), min_value=date(1900, 1, 1), max_value=date(2150, 1, 1))
     blank = {"value": None} if default is None else {}
@@ -229,9 +231,9 @@ def _spec_input(key: str, value, name: str, cast, default, *_):
                            key=_seed(key, value))
 
 
-def _spec_inputs(base, spec, skip=()) -> dict:
+def _spec_inputs(base, spec, skip=(), slot="") -> dict:
     """An input for every spec field not in ``skip``, starting from ``base``'s values."""
-    return {name: _spec_input(f"w_{type(base).__name__}_{name}", getattr(base, name), name, *rest)
+    return {name: _spec_input(f"w_{type(base).__name__}{slot}_{name}", getattr(base, name), name, *rest)
             for name, *rest in spec if name not in skip}
 
 
@@ -320,44 +322,29 @@ def _income_section(defaults) -> IncomeProfile:
     return income
 
 
-def _housing_section(defaults) -> HousingProfile:
-    d_hou = defaults.housing if defaults else None
+def _housing_section(defaults) -> dict:
+    """Your properties and where you live; events keep pointing at a property you rename."""
+    old, home = _wd(defaults, "properties", []), _wd(defaults, "residence", None) or Residence()
     st.sidebar.header("🏠 Housing")
-    is_renting = st.sidebar.toggle("I'm Renting", value=_wd(d_hou, "is_renting", False))
-
-    if is_renting:
-        monthly_rent = st.sidebar.number_input(
-            "Monthly Rent  (own rate)", min_value=0, max_value=20_000,
-            value=_wd(d_hou, "monthly_rent", 2_000, int), step=100,
-        )
-        _hou_base = d_hou if d_hou else HousingProfile(home_price=0, down_payment=0, interest_rate=0.0)
-        housing = _fill(
-            _hou_base, config._HOUSING_SPEC,
-            home_price=0.0, down_payment=0.0, interest_rate=0.0,
-            is_renting=True, monthly_rent=float(monthly_rent),
-        )
-    else:
-        home_price = st.sidebar.number_input(
-            "Home Price  (current)", min_value=0, max_value=10_000_000,
-            value=_wd(d_hou, "home_price", 400_000, int), step=10_000,
-        )
-        down_pmt = st.sidebar.number_input(
-            "Down Payment  (current)", min_value=0, max_value=home_price,
-            value=min(_wd(d_hou, "down_payment", 80_000, int), home_price), step=5_000,
-        )
-        rate = st.sidebar.slider(
-            "Mortgage Rate (%)", 2.0, 12.0,
-            _wd(d_hou, "interest_rate", 0.0) * 100 or 6.5, 0.125,
-        )
-        _hou_base = d_hou if d_hou else HousingProfile(home_price=0, down_payment=0, interest_rate=0.0)
-        housing = _fill(
-            _hou_base, config._HOUSING_SPEC,
-            home_price=float(home_price),
-            down_payment=float(down_pmt),
-            interest_rate=rate / 100,
-            is_renting=False,
-        )
-    return housing
+    count = int(st.sidebar.number_input("Number of properties", min_value=0, key=_seed("w_n_properties", len(old))))
+    st.sidebar.caption("Price is what you paid. For a home you'll buy later, leave Bought blank, enter today's "
+                       "price, and add an event that buys it.")
+    homes = []
+    for i in range(count):
+        base = old[i] if i < len(old) else config._build(Property, {"name": f"Property {i + 1}"}, config._PROPERTY_SPEC)
+        with st.sidebar.expander(base.name, expanded=(i == 0)):
+            homes.append(dataclasses.replace(base, **_spec_inputs(base, config._PROPERTY_SPEC, slot=i)))
+    renamed = {was.name: now.name for was, now in zip(old, homes)}
+    lives = next((i for i, h in enumerate(old[:count]) if h.name == home.live_in), None)
+    with st.sidebar:
+        lives = st.selectbox("Where you live", [None, *range(count)], key=_seed(f"w_live_in_{count}", lives),
+                             format_func=lambda i: "Renting" if i is None else homes[i].name)
+        live_in = None if lives is None else homes[lives].name
+        rent = {} if live_in else _spec_inputs(home, config._RESIDENCE_SPEC, ("live_in",))
+    return dict(
+        properties=homes, residence=dataclasses.replace(home, live_in=live_in, **rent),
+        timeline_events=[dataclasses.replace(e, **{k: renamed.get(getattr(e, k), getattr(e, k)) for k in _HOME_CHANGES})
+                         for e in _wd(defaults, "timeline_events", [])])
 
 
 def _lifestyle_section(defaults) -> LifestyleProfile:
@@ -907,47 +894,19 @@ def _business_section(defaults) -> 'BusinessProfile | None':
     return business
 
 
-def _event_home_inputs(i, ev_def) -> dict:
-    """Home-purchase sub-fields for one timeline event; returns replace() overrides."""
-    price = st.number_input(
-        "New home price  (today's $)", min_value=0, max_value=10_000_000,
-        value=int(ev_def.new_home_price) if (ev_def and ev_def.new_home_price) else 500_000,
-        key=f"ev_hp_{i}",
-    )
-    down = st.number_input(
-        "Down payment  (today's $)", min_value=0, max_value=int(price),
-        value=int(ev_def.new_home_down_payment) if (ev_def and ev_def.new_home_down_payment) else int(price * 0.20),
-        key=f"ev_hd_{i}",
-    )
-    rate = st.slider(
-        "Mortgage rate (%)", 2.0, 12.0,
-        float(ev_def.new_home_interest_rate * 100) if (ev_def and ev_def.new_home_interest_rate) else 6.5,
-        0.125, key=f"ev_hr_{i}",
-    )
-    sell_current = st.checkbox(
-        "Sell current home (add equity to cash)",
-        value=_wd(ev_def, "sell_current_home", True), key=f"ev_sell_{i}",
-    )
-    buyer_closing = st.slider(
-        "Buyer closing costs (% of price)", 0.0, 5.0,
-        float(ev_def.buyer_closing_cost_rate * 100) if ev_def else 2.0, 0.25, key=f"ev_bcc_{i}",
-        help="Title, lender fees, escrow, transfer tax — typically 1.5–3%",
-    ) / 100
-    seller_closing = 0.06
-    if sell_current:
-        seller_closing = st.slider(
-            "Seller closing costs (% of sale price)", 0.0, 10.0,
-            float(ev_def.seller_closing_cost_rate * 100) if ev_def else 6.0, 0.25, key=f"ev_scc_{i}",
-            help="Agent commissions, transfer tax — typically 5–7%",
-        ) / 100
-    return dict(
-        new_home_price=float(price) if price else None,
-        new_home_down_payment=float(down) if down else None,
-        new_home_interest_rate=rate / 100 if rate else None,
-        sell_current_home=sell_current,
-        buyer_closing_cost_rate=buyer_closing,
-        seller_closing_cost_rate=seller_closing,
-    )
+_HOME_CHANGES = {"buy": "Buy", "sell": "Sell", "move_to": "Move to"}
+
+
+def _event_home_inputs(i, ev_def, plan) -> dict:
+    """Which property an event buys, sells or moves you to, and the closing costs."""
+    names = [h.name for h in plan.properties] if plan else []
+    home = {k: st.selectbox(label, [None, *names, *(["rent"] if k == "move_to" else [])],
+                            format_func=lambda name: name or "—", key=_seed(f"w_ev_{k}_{i}", _wd(ev_def, k, None)))
+            for k, label in _HOME_CHANGES.items()}
+    for k, rate, default in (("buy", "buyer_closing_cost_rate", 0.02), ("sell", "seller_closing_cost_rate", 0.06)):
+        if home[k]:
+            home[rate] = _spec_input(f"w_ev_{rate}_{i}", _wd(ev_def, rate, default), rate, float, default)
+    return home
 
 
 def _event_inputs(i, ev_def, plan) -> TimelineEvent:
@@ -1001,18 +960,12 @@ def _event_inputs(i, ev_def, plan) -> TimelineEvent:
         value=_wd(ev_def, "extra_one_time_income", 0, int), key=f"ev_bonus_{i}",
     )
     old_amounts = _wd(ev_def, "amounts", {})
-    now = {**vars(plan.lifestyle), **vars(plan.investments), **vars(plan.housing)} if plan else {}
+    now = {**vars(plan.lifestyle), **vars(plan.investments),
+           **{"monthly_hoa": h.monthly_hoa for h in plan.properties if h.name == plan.residence.live_in}} if plan else {}
     changed = st.multiselect("Change a contribution or spending", EVENT_AMOUNTS, format_func=_label,
                              key=_seed(f"w_ev_amounts_{i}", list(old_amounts)))
     amounts = {n: _spec_input(f"w_ev_{i}_{n}", float(old_amounts.get(n, now.get(n, 0.0))), n, float, 0.0) for n in changed}
-    # Home purchase fields — shown only when buy_home is toggled on
-    ev_buy_home = st.checkbox("Buy home", value=_wd(ev_def, "buy_home", False), key=f"ev_buyhome_{i}")
-    home = dict(
-        new_home_price=None, new_home_down_payment=None, new_home_interest_rate=None,
-        sell_current_home=True, buyer_closing_cost_rate=0.02, seller_closing_cost_rate=0.06,
-    )
-    if ev_buy_home:
-        home = _event_home_inputs(i, ev_def)
+    home = _event_home_inputs(i, ev_def, plan)
 
     _ev_base = ev_def if ev_def else TimelineEvent(year=int(yr), description=desc)
     return dataclasses.replace(
@@ -1035,7 +988,6 @@ def _event_inputs(i, ev_def, plan) -> TimelineEvent:
         partner_income_change=float(ev_partner_income) if ev_partner_income > 0 else None,
         extra_one_time_expense=float(ev_expense),
         extra_one_time_income=float(ev_bonus),
-        buy_home=ev_buy_home,
         **home,
     )
 
@@ -1272,7 +1224,7 @@ def _export_config_expander(plan) -> None:
 # these keys), so new sections don't spread churn across build_sidebar.
 _SECTION_BUILDERS = {
     "💵 Income":      lambda d, c: c.update(income=_income_section(d)),
-    "🏠 Housing":     lambda d, c: c.update(housing=_housing_section(d)),
+    "🏠 Housing":     lambda d, c: c.update(_housing_section(d)),
     "🌿 Lifestyle":   lambda d, c: c.update(lifestyle=_lifestyle_section(d)),
     "📊 Investments": lambda d, c: c.update(investments=_investments_section(d)),
     "🎯 Strategies":  lambda d, c: c.update(zip(("strategies", "investments"), _strategies_section(d))),
@@ -1314,7 +1266,6 @@ def build_sidebar() -> FinancialPlan:
     # currently shown keep these so FinancialPlan() always has all its args.
     components = dict(
         income=_wd(defaults, "income", IncomeProfile(gross_annual_income=120_000)),
-        housing=_wd(defaults, "housing", HousingProfile(home_price=0, down_payment=0, interest_rate=0.0)),
         lifestyle=_wd(defaults, "lifestyle", LifestyleProfile()),
         investments=_wd(defaults, "investments", InvestmentProfile()),
         strategies=_wd(defaults, "strategies", StrategyToggles()),
@@ -1350,7 +1301,7 @@ def build_sidebar() -> FinancialPlan:
 # Main dashboard
 # ─────────────────────────────────────────────────────────────
 
-def _tab_cash_flow(plan, tax_result, monthly_housing, monthly_lifestyle, monthly_breathing, mortgage_calc) -> None:
+def _tab_cash_flow(plan, tax_result, monthly_housing, monthly_lifestyle, monthly_breathing, loans) -> None:
     st.markdown('<div class="section-header">Monthly Cash Flow Breakdown</div>', unsafe_allow_html=True)
 
     col_chart, col_detail = st.columns([1, 1])
@@ -1410,12 +1361,12 @@ def _tab_cash_flow(plan, tax_result, monthly_housing, monthly_lifestyle, monthly
         eff_rate = tax_result.total_annual_tax / gross if gross else 0
         st.markdown(f"**Effective Total Tax Rate:** `{eff_rate:.1%}`")
 
-        if plan.housing.is_renting:
+        if not plan.residence.live_in:
             st.info("🏠 Currently renting.")
-        elif mortgage_calc:
-            summary = mortgage_calc.summary()
+        for name, calc in loans.items():
+            summary = calc.summary()
             st.markdown(f"""
-**Mortgage Summary**
+**Mortgage: {name}**
 - Monthly P&I: `{fmt_dollar(summary.monthly_pi)}`
 - PMI: `{fmt_dollar(summary.monthly_pmi_initial)}/mo` {'(drops off month ' + str(summary.pmi_removal_month) + ')' if summary.pmi_removal_month else '(N/A — 20%+ down)'}
 - Total interest over life of loan: `{fmt_dollar(summary.total_interest_paid)}`
@@ -1424,10 +1375,11 @@ def _tab_cash_flow(plan, tax_result, monthly_housing, monthly_lifestyle, monthly
 # ── TAB 4: Mortgage ──────────────────────────────────────
 
 
-def _tab_mortgage(plan, mortgage_calc) -> None:
-    if plan.housing.is_renting:
-        st.info("🏠 You're currently renting. Configure a home purchase to see amortization details.")
-    elif mortgage_calc:
+def _tab_mortgage(loans) -> None:
+    if not loans:
+        st.info("🏠 No mortgages. Add a property with a loan to see amortization details.")
+    else:
+        mortgage_calc = loans[st.selectbox("Property", list(loans))]
         st.markdown('<div class="section-header">Full Amortization Schedule</div>', unsafe_allow_html=True)
         summary = mortgage_calc.summary()
         schedule = mortgage_calc.full_schedule()
@@ -2428,7 +2380,7 @@ def render_dashboard(plan: FinancialPlan) -> None:
     #   3. tax_engine.calculate() is called exactly ONCE, using the year-1
     #      state from snapshots[0], to get the detailed breakdown (fed/FICA/
     #      state split) that the Cash Flow and Waterfall charts need.
-    #   4. mortgage_calc is constructed once, only for the Mortgage tab display.
+    #   4. mortgage calculators are built once, only for the Cash Flow and Mortgage tabs.
     # ─────────────────────────────────────────────────────────────────────────
 
     tax_engine = TaxEngine()
@@ -2474,11 +2426,9 @@ def render_dashboard(plan: FinancialPlan) -> None:
     monthly_lifestyle = yr1.annual_lifestyle_cost / 12
     monthly_breathing = yr1.annual_breathing_room / 12
 
-    # Mortgage calculator — constructed once, only used for Tab 2 detail display
-    mortgage_calc = (
-        MortgageCalculator(plan.housing, plan.investments.annual_home_appreciation_rate)
-        if not plan.housing.is_renting else None
-    )
+    # One calculator per property with a loan, for the Cash Flow and Mortgage tabs.
+    loans = {h.name: MortgageCalculator(h, plan.investments.annual_home_appreciation_rate)
+             for h in plan.properties if h.loan_amount > 0}
 
     # ── Header ───────────────────────────────────────────────
     st.markdown("# 📈 fintracker")
@@ -2524,8 +2474,8 @@ def render_dashboard(plan: FinancialPlan) -> None:
     tab_renderers = {
         "📈 Projections":   lambda: _tab_projections(plan=plan, snapshots=snapshots, projection_engine=projection_engine),
         "🎲 Monte Carlo":   lambda: _tab_monte_carlo(plan=plan, snapshots=snapshots, projection_engine=projection_engine),
-        "💰 Cash Flow":     lambda: _tab_cash_flow(plan=plan, tax_result=tax_result, monthly_housing=monthly_housing, monthly_lifestyle=monthly_lifestyle, monthly_breathing=monthly_breathing, mortgage_calc=mortgage_calc),
-        "🏠 Mortgage":      lambda: _tab_mortgage(plan=plan, mortgage_calc=mortgage_calc),
+        "💰 Cash Flow":     lambda: _tab_cash_flow(plan=plan, tax_result=tax_result, monthly_housing=monthly_housing, monthly_lifestyle=monthly_lifestyle, monthly_breathing=monthly_breathing, loans=loans),
+        "🏠 Mortgage":      lambda: _tab_mortgage(loans),
         "🎯 Tax Strategies": lambda: _tab_tax(plan=plan, snapshots=snapshots, strategy_result=strategy_result, yr1=yr1, tax_result=tax_result, marginal_rate=marginal_rate),
         "⚖️ Sensitivity":   _tab_sensitivity,
         "📝 Notes":         lambda: st.markdown(plan.notes or "_No notes yet. Add a `notes:` entry to your YAML config._"),

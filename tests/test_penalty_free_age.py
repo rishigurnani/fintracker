@@ -11,16 +11,16 @@ This isolates the gate from the retirement event (income stop / de-risking).
 import pytest
 
 from fintracker.models import (
-    FilingStatus, IncomeProfile, RetirementProfile, State,
+    Residence, FilingStatus, IncomeProfile, RetirementProfile, State,
 )
 from fintracker.projections import ProjectionEngine
-from tests.builders import make_plan, investments, renting_housing, zero_lifestyle
+from tests.builders import make_plan, investments, zero_lifestyle
 
 
 def _plan(current_age, retirement_age, annual_rent, brokerage=0.0, retirement=1_000_000.0):
     return make_plan(
         income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
-        housing=renting_housing(monthly_rent=annual_rent / 12),
+        residence=Residence(monthly_rent=annual_rent / 12),
         lifestyle=zero_lifestyle(),
         investments=investments(current_liquid_cash=0, current_brokerage_balance=brokerage,
                                 current_retirement_balance=retirement),

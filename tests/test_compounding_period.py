@@ -8,10 +8,10 @@ earning partial-year growth when compounding is finer than annual.
 import pytest
 
 from fintracker.models import (
-    FilingStatus, HousingProfile, IncomeProfile, State, StrategyToggles,
+    Residence, FilingStatus, IncomeProfile, State, StrategyToggles,
 )
 from fintracker.projections import ProjectionEngine, _deposit_growth_factor
-from tests.builders import make_plan, investments, zero_lifestyle, renting_housing
+from tests.builders import make_plan, investments, zero_lifestyle
 
 
 def _annuity_factor_bruteforce(r, period_months):
@@ -48,7 +48,7 @@ class TestDepositGrowthFactor:
 def _lump_plan(period, income=0, k401=0, maximize=False):
     return make_plan(
         income=IncomeProfile(income, FilingStatus.SINGLE, State.TEXAS),
-        housing=renting_housing(monthly_rent=0),
+        residence=Residence(monthly_rent=0),
         lifestyle=zero_lifestyle(),
         investments=investments(current_liquid_cash=0, current_brokerage_balance=100_000,
                                 current_retirement_balance=100_000,

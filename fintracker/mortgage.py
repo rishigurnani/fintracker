@@ -7,10 +7,11 @@ including PMI removal, interest/principal split, and cumulative equity.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 
 from fintracker.finance_math import monthly_amortized_payment
-from fintracker.models import HousingProfile
+from fintracker.models import Property
 
 
 @dataclass
@@ -24,7 +25,7 @@ class AmortizationRow:
     pmi: float
     balance: float      # Remaining loan balance after this payment
     cumulative_interest: float
-    home_value: float   # Estimated (appreciate at HousingProfile rate)
+    home_value: float   # Estimated (appreciates at the plan rate)
     equity: float       # home_value - balance
 
 
@@ -42,9 +43,9 @@ class MortgageSummary:
 
 
 class MortgageCalculator:
-    """Computes full amortization schedule for a HousingProfile."""
+    """Computes full amortization schedule for a Property."""
 
-    def __init__(self, profile: HousingProfile, annual_appreciation_rate: float = 0.035):
+    def __init__(self, profile: Property, annual_appreciation_rate: float = 0.035):
         self._p = profile
         self._appreciation_rate = annual_appreciation_rate
 
@@ -77,7 +78,7 @@ class MortgageCalculator:
         cumulative_interest = 0.0
         pmi_active = self._p.requires_pmi
         pmi_removal_month = 0
-        home_value = self._p.home_price
+        home_value = self._p.price
         monthly_appreciation = (1 + self._appreciation_rate) ** (1 / 12)
 
         rows: list[AmortizationRow] = []
@@ -99,7 +100,7 @@ class MortgageCalculator:
             # PMI: charged while LTV > 80%
             pmi = 0.0
             if pmi_active:
-                ltv = balance / self._p.home_price
+                ltv = balance / self._p.price
                 if ltv <= 0.80:
                     pmi_active = False
                     pmi_removal_month = month
@@ -161,7 +162,45 @@ class MortgageCalculator:
     def _pmi_payment(self, current_balance: float) -> float:
         if not self._p.requires_pmi:
             return 0.0
-        return current_balance * self._p.pmi_annual_rate / 12
+        return current_balance * self._p.pmi_rate / 12
 
     def _monthly_taxes_insurance(self) -> float:
-        return self._p.annual_carrying_cost(self._p.home_price) / 12
+        return self._p.annual_carrying_cost(self._p.price) / 12
+
+
+@lru_cache(maxsize=None)
+def _balances(loan: float, rate: float, term_years: int) -> list[float]:
+    """Loan balance after 0, 1, 2... years. Cached: every Monte Carlo path shares the same loans."""
+    schedule = MortgageCalculator(Property("", loan, 0.0, rate, loan_term_years=term_years)).full_schedule()
+    return [loan] + [row.balance for row in schedule if row.month % 12 == 0]
+
+
+@dataclass
+class OwnedHome:
+    """A property from the projection year you bought it (< 1 = before the projection)."""
+    terms: Property
+    year_bought: int
+    price_today: float     # purchase price in Year-1 prices: base for property tax and upkeep
+    appreciation: float
+
+    def value(self, year: int) -> float:
+        return self.terms.price * (1 + self.appreciation) ** (year - self.year_bought)
+
+    def balance(self, year: int) -> float:
+        """What you owe at the start of ``year``."""
+        t, age = self.terms, year - self.year_bought
+        balances = _balances(t.loan_amount, t.interest_rate, t.loan_term_years)
+        return balances[age] if age < min(t.loan_term_years, len(balances)) else 0.0
+
+    def loan_payment(self, year: int) -> float:
+        """The year's principal and interest."""
+        return MortgageCalculator(self.terms).monthly_pi_payment() * 12 if self.balance(year) > 0 else 0.0
+
+    def interest(self, year: int) -> float:
+        return max(0.0, self.loan_payment(year) - (self.balance(year) - self.balance(year + 1)))
+
+    def cost(self, year: int, inflation_factor: float) -> float:
+        """Everything the home costs in ``year``: loan, PMI, tax, upkeep, insurance and HOA."""
+        t, owed = self.terms, self.balance(year)
+        pmi = owed * t.pmi_rate if t.requires_pmi and owed > 0.80 * t.price else 0.0
+        return self.loan_payment(year) + pmi + t.annual_carrying_cost(self.price_today) * inflation_factor

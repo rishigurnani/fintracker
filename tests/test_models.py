@@ -6,9 +6,10 @@ Pure model logic only — engine integration is covered elsewhere.
 """
 import pytest
 
+from tests.builders import home, owning
 from fintracker.models import (
     FilingStatus, State,
-    IncomeProfile, HousingProfile,
+    IncomeProfile,
     ChildcarePhase, ChildcareProfile, LifestyleProfile,
     MatchTier, EmployerMatch, InvestmentProfile,
     StrategyToggles, RetirementProfile, CollegeProfile,
@@ -31,34 +32,31 @@ class TestIncomeProfile:
         assert inc.spouse_gross_annual_income == 0.0
 
 
-class TestHousingProfile:
+class TestProperty:
     def _house(self, **kw):
-        base = dict(home_price=400_000, down_payment=80_000, interest_rate=0.06)
+        base = dict(price=400_000, down_payment=80_000, interest_rate=0.06)
         base.update(kw)
-        return HousingProfile(**base)
+        return home(**base)
 
     def test_down_payment_pct(self):
-        assert self._house(home_price=400_000, down_payment=80_000).down_payment_pct == pytest.approx(0.20)
+        assert self._house(price=400_000, down_payment=80_000).down_payment_pct == pytest.approx(0.20)
 
     def test_down_payment_pct_zero_home_price_is_zero(self):
         # Guard against division by zero.
-        assert self._house(home_price=0, down_payment=0).down_payment_pct == 0.0
+        assert self._house(price=0, down_payment=0).down_payment_pct == 0.0
 
     def test_loan_amount(self):
-        assert self._house(home_price=400_000, down_payment=80_000).loan_amount == 320_000
+        assert self._house(price=400_000, down_payment=80_000).loan_amount == 320_000
 
     def test_loan_amount_never_negative(self):
         # Down payment exceeding price must clamp to zero, not go negative.
-        assert self._house(home_price=100_000, down_payment=150_000).loan_amount == 0.0
+        assert self._house(price=100_000, down_payment=150_000).loan_amount == 0.0
 
     def test_requires_pmi_true_below_20pct(self):
-        assert self._house(home_price=400_000, down_payment=40_000).requires_pmi is True
+        assert self._house(price=400_000, down_payment=40_000).requires_pmi is True
 
     def test_requires_pmi_false_at_or_above_20pct(self):
-        assert self._house(home_price=400_000, down_payment=80_000).requires_pmi is False
-
-    def test_requires_pmi_false_when_renting(self):
-        assert self._house(home_price=400_000, down_payment=0, is_renting=True).requires_pmi is False
+        assert self._house(price=400_000, down_payment=80_000).requires_pmi is False
 
 
 class TestChildcareProfile:
@@ -191,7 +189,7 @@ class TestFinancialPlan:
     def _plan(self, events):
         return FinancialPlan(
             income=IncomeProfile(gross_annual_income=100_000),
-            housing=HousingProfile(home_price=0, down_payment=0, interest_rate=0.0),
+            **owning(price=0, down_payment=0, interest_rate=0.0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(),
             timeline_events=events,

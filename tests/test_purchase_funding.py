@@ -13,10 +13,10 @@ funding source is exact.
 import pytest
 
 from fintracker.models import (
-    FilingStatus, IncomeProfile, RetirementProfile, State, TimelineEvent,
+    Residence, FilingStatus, IncomeProfile, RetirementProfile, State, TimelineEvent,
 )
 from fintracker.projections import ProjectionEngine
-from tests.builders import make_plan, investments, zero_lifestyle, renting_housing
+from tests.builders import make_plan, investments, zero_lifestyle
 
 
 def _project(plan):
@@ -29,7 +29,7 @@ def _retired_plan(brokerage=0.0, retirement=1_000_000.0, wd_tax=0.25,
     # medicare_start_age kept above the ages tested so no Medicare cost intrudes.
     return make_plan(
         income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
-        housing=renting_housing(monthly_rent=0),
+        residence=Residence(monthly_rent=0),
         lifestyle=zero_lifestyle(),
         investments=investments(
             current_liquid_cash=0, current_brokerage_balance=brokerage,
@@ -91,7 +91,7 @@ class TestPreRetirementPurchaseFunding:
         (genuine insolvency) rather than silently raiding retirement savings."""
         plan = make_plan(
             income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
-            housing=renting_housing(monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=zero_lifestyle(),
             investments=investments(
                 current_liquid_cash=0, current_brokerage_balance=0,

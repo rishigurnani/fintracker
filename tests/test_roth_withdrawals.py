@@ -7,10 +7,10 @@ The draw is reported in annual_roth_withdrawal.
 import pytest
 
 from fintracker.models import (
-    FilingStatus, IncomeProfile, RetirementProfile, State,
+    Residence, FilingStatus, IncomeProfile, RetirementProfile, State,
 )
 from fintracker.projections import ProjectionEngine
-from tests.builders import make_plan, investments, renting_housing, zero_lifestyle
+from tests.builders import make_plan, investments, zero_lifestyle
 
 
 def _plan(current_age, retirement_age, annual_rent, roth_balance, roth_basis):
@@ -19,7 +19,7 @@ def _plan(current_age, retirement_age, annual_rent, roth_balance, roth_basis):
     earnings above basis to test that earnings are (in)accessible by age."""
     plan = make_plan(
         income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
-        housing=renting_housing(monthly_rent=annual_rent / 12),
+        residence=Residence(monthly_rent=annual_rent / 12),
         lifestyle=zero_lifestyle(),
         investments=investments(current_liquid_cash=0, current_brokerage_balance=0,
                                 current_retirement_balance=0),

@@ -14,8 +14,9 @@ Tests for the tax-modeling gap fixes:
 """
 import pytest
 
+from fintracker.mortgage import MortgageCalculator
 from fintracker.models import (
-    FilingStatus, State,
+    Residence, FilingStatus, State,
     IncomeProfile, InvestmentProfile, StrategyToggles, BusinessProfile,
     RetirementProfile, TimelineEvent, LifestyleProfile,
 )
@@ -25,7 +26,7 @@ from fintracker.constants import (
     ROTH_IRA_LIMIT, SS_WAGE_BASE, salt_deduction_cap, NIIT_THRESHOLD_SINGLE,
 )
 
-from tests.builders import make_plan, investments, zero_lifestyle, renting_housing
+from tests.builders import make_plan, investments, zero_lifestyle, home
 
 
 # ---------------------------------------------------------------------------
@@ -74,12 +75,11 @@ class TestItemizedDeductions:
     def test_interest_is_deductible_on_750k_of_debt(self, price, share):
         """A $400k loan deducts all of its first-year interest; a $1M loan about 75%."""
         engine = ProjectionEngine(make_plan(projection_years=1, timeline_events=[TimelineEvent(
-            1, "Home", buy_home=True, new_home_price=price, new_home_down_payment=price * 0.2, new_home_interest_rate=0.06)]))
+            1, "Home", buy="Next home", move_to="Next home")], properties=[home(price, price * 0.2, 0.06, name="Next home")]))
         state, snap = next(engine.iter_years())
         loan, end = price * 0.8, snap.mortgage_balance
-        state.mortgage_balance = loan
-        interest = state.mortgage_calc.monthly_pi_payment() * 12 - (loan - end)
-        assert engine._mortgage_interest_for_year(state, 1) == pytest.approx(interest * share, rel=0.01)
+        interest = MortgageCalculator(state.homes[0].terms).monthly_pi_payment() * 12 - (loan - end)
+        assert engine._itemized_deductions(state, 1, 1.0).mortgage_interest == pytest.approx(interest * share, rel=0.01)
 
     def test_none_deductions_is_standard_only(self):
         """Passing no deductions is identical to the pre-change standard-only path."""
@@ -282,7 +282,7 @@ class TestNegativeBrokerageReachable:
         plan = make_plan(
             income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
             lifestyle=zero_lifestyle(),
-            housing=renting_housing(),
+            residence=Residence(),
             investments=investments(current_liquid_cash=20_000, current_brokerage_balance=0),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
             timeline_events=[TimelineEvent(year=2, description="Huge spend",

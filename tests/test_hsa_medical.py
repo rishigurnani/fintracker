@@ -6,10 +6,10 @@ growing (medical is paid from income); in retirement it draws down for medical.
 import pytest
 
 from fintracker.models import (
-    FilingStatus, IncomeProfile, LifestyleProfile, RetirementProfile, State,
+    Residence, FilingStatus, IncomeProfile, LifestyleProfile, RetirementProfile, State,
 )
 from fintracker.projections import ProjectionEngine
-from tests.builders import make_plan, investments, renting_housing
+from tests.builders import make_plan, investments
 
 
 def _plan(current_age, retirement_age, hsa_start, medical_oop, ltc=0.0,
@@ -17,7 +17,7 @@ def _plan(current_age, retirement_age, hsa_start, medical_oop, ltc=0.0,
           market=0.0, post_ret=0.0, years=3):
     plan = make_plan(
         income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
-        housing=renting_housing(monthly_rent=0),
+        residence=Residence(monthly_rent=0),
         lifestyle=LifestyleProfile(annual_medical_oop=medical_oop, medical_auto_scale=False,
                                    annual_vacation=0, monthly_other_recurring=0,
                                    annual_self_ltc_cost=ltc,
@@ -91,7 +91,7 @@ def _medicare_plan(hsa_start, medicare_premium=6_000):
     Medicare payment."""
     plan = make_plan(
         income=IncomeProfile(0, FilingStatus.SINGLE, State.TEXAS),
-        housing=renting_housing(monthly_rent=0),
+        residence=Residence(monthly_rent=0),
         lifestyle=LifestyleProfile(annual_medical_oop=0, medical_auto_scale=False,
                                    annual_vacation=0, monthly_other_recurring=0),
         investments=investments(current_liquid_cash=0, current_retirement_balance=5_000_000,

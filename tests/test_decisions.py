@@ -10,7 +10,7 @@ from fintracker.decisions import _medicare_deadline, carried_over, own_tasks, pl
 from fintracker.models import (
     CarProfile, Deadline, Failsafe, FailsafeAction, FailsafeCondition, LifestyleProfile, RetirementProfile, State, TimelineEvent,
 )
-from tests.builders import investments, make_plan
+from tests.builders import home, investments, make_plan
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IN_2026, IN_2027 = date(2026, 6, 1), date(2027, 2, 1)
@@ -59,7 +59,7 @@ def test_partner_401k_shows_only_in_years_they_work():
 
 
 def test_homestead_exemption_is_due_the_april_after_a_georgia_home_purchase():
-    plan = _plan(timeline_events=[TimelineEvent(2, "Buy", buy_home=True, new_home_price=300_000, new_home_down_payment=60_000)])
+    plan = _plan(timeline_events=[TimelineEvent(2, "Buy", buy="Next home", move_to="Next home")], properties=[home(300_000, 60_000, 0.065, name="Next home")])
     plan.income.state = State.GEORGIA
     for today in (IN_2026, date(2028, 2, 1)):       # also once the purchase is in the past
         found = _by_id(plan, today)

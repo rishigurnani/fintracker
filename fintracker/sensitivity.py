@@ -13,9 +13,9 @@ _RANGES = {
     "annual_inflation_rate": (0.02, 0.04), "annual_healthcare_inflation_rate": (0.03, 0.06),
     "annual_salary_growth_rate": (0.02, 0.05), "partner_salary_growth_rate": (0.02, 0.05),
     "salary_real_decline_rate": (0, 0.02), "salary_growth_peak_age": (45, 60), "retirement_age": (60, 70),
-    "annual_home_appreciation_rate": (0.02, 0.05), "new_home_interest_rate": (0.055, 0.075),
-    "annual_property_tax_rate": (0.0121, 0.0176), "annual_maintenance_rate": (0.005, 0.02),
-    "annual_insurance": (4000, 9000), "monthly_hoa": (40, 250), "annual_rent_increase_rate": (0.02, 0.05),
+    "annual_home_appreciation_rate": (0.02, 0.05), "interest_rate": (0.055, 0.075),
+    "property_tax_rate": (0.0121, 0.0176), "maintenance_rate": (0.005, 0.02),
+    "insurance": (4000, 9000), "monthly_hoa": (40, 250), "annual_rent_increase_rate": (0.02, 0.05),
     "annual_parent_care_cost": (0, 30000), "annual_disability_insurance_premium": (0, 3000),
     "annual_life_insurance_premium": (0, 2000), "one_time_upcoming_expenses": (0, 25000),
     "partner_annual_401k_contribution": (0, 20000), "annual_revenue": (0, 150000), "cash_buffer_months": (0, 12),
@@ -25,7 +25,7 @@ _RANGES = {
 _CHOICES = {"state": [s.value for s in State if s != State.OTHER],
             "roth_ladder_mode": ["fill_bracket", "pension"], "roth_ladder_top_rate": [0.22, 0.24, 0.32, 0.35]}
 # Facts, bookkeeping and the plan's shape: nothing here could turn out differently.
-_SKIP = {"lock_to_reference", "reference_year", "costs_year", "projection_years", "filing_status", "is_renting",
+_SKIP = {"lock_to_reference", "reference_year", "costs_year", "projection_years", "filing_status", "bought",
          "other_state_flat_rate", "failsafes", "deadlines", "deadline", "ranges", "life_expectancy_age",
          "years_in_retirement", "work_start_age", "auto_retire", "medical_auto_scale", "medicare_start_age",
          "compounding_period_months", "age_start", "age_end", "min_401k_pct", "next_purchase_years"}

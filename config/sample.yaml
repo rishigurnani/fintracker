@@ -30,18 +30,23 @@ income:
   # Only used when state is OTHER
   other_state_flat_rate: 0.05
 
-housing:
-  is_renting: false
-  home_price: 400000
-  down_payment: 80000             # 20% = no PMI
-  interest_rate: 0.065            # 6.5%
-  loan_term_years: 30
-  annual_property_tax_rate: 0.012 # 1.2%
-  annual_insurance: 2000
-  annual_maintenance_rate: 0.01   # 1% of home value per year
-  pmi_annual_rate: 0.005          # only charged while LTV > 80%
-  monthly_hoa: 0                  # HOA or condo fee on any home you own; an event can change it
-  monthly_rent: 0                 # only used when is_renting: true
+# Every home you own or plan to buy. Events and `residence` refer to them by name.
+properties:
+  - name: Home
+    price: 400000               # what you paid; today's dollars for a home an event buys later
+    down_payment: 80000         # 20% = no PMI. Already paid, so not taken from your cash
+    interest_rate: 0.065        # 6.5%
+    bought: 2026                # leave out for a home an event buys later
+    loan_term_years: 30
+    property_tax_rate: 0.012    # 1.2%
+    insurance: 2000
+    maintenance_rate: 0.01      # 1% of home value per year
+    pmi_rate: 0.005             # only charged while LTV > 80%
+    monthly_hoa: 0              # HOA or condo fee; an event can change it for the home you live in
+
+residence:
+  live_in: Home                 # leave out if you rent
+  monthly_rent: 0               # only used while renting
   annual_rent_increase_rate: 0.03
 
 lifestyle:
@@ -248,16 +253,15 @@ timeline_events:
   #   partner_resume_working: true
   #   partner_income_change: 95000
 
-  # Buy a home mid-projection (if currently renting):
+  # Buy a home mid-projection. List it under `properties` first. This never sells or
+  # moves you out of another home; use `sell` and `move_to` for that.
   # - year: 2
-  #   description: "Buy first home"
-  #   buy_home: true
-  #   new_home_price: 500000
-  #   new_home_down_payment: 100000
-  #   new_home_interest_rate: 0.068
-  #   sell_current_home: false        # true if selling existing home
+  #   description: "Upsize"
+  #   buy: Bigger home
+  #   sell: Home
+  #   move_to: Bigger home            # or "rent"
   #   buyer_closing_cost_rate: 0.02   # default; override if you know your actual costs
-  #   seller_closing_cost_rate: 0.06  # only matters when sell_current_home: true
+  #   seller_closing_cost_rate: 0.06
 
   # Parent care (pair start and stop):
   # - year: 10

@@ -11,14 +11,14 @@ from datetime import date
 import pytest
 from fintracker.constants import ROTH_IRA_LIMIT
 from fintracker.models import (
-    BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile,
+    Residence, BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile,
     EmployerMatch, KidCarProfile, MatchTier, CollegeProfile,
-    FilingStatus, FinancialPlan, HousingProfile,
+    FilingStatus, FinancialPlan,
     IncomeProfile, InvestmentProfile, LifestyleProfile, RetirementProfile,
     State, StrategyToggles, TimelineEvent
 )
 from fintracker.projections import ProjectionEngine
-from tests.builders import make_plan, investments, zero_lifestyle, renting_housing
+from tests.builders import make_plan, investments, zero_lifestyle, home, owning
 
 
 # ── Shared plan builder ────────────────────────────────────────────────────────
@@ -44,7 +44,7 @@ class TestRetirementReadiness:
         strat = StrategyToggles(maximize_hsa=False, maximize_401k=max_401k)
         return make_plan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=renting_housing(monthly_rent=monthly_rent, annual_rent_increase_rate=0.0),
+            residence=Residence(monthly_rent=monthly_rent, annual_rent_increase_rate=0.0),
             lifestyle=zero_lifestyle(),
             investments=investments(
                 current_liquid_cash=50_000, current_retirement_balance=200_000,
@@ -150,7 +150,7 @@ class TestRetirementReadiness:
         """Projected balance should include retirement + brokerage + HSA at retirement year."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -324,7 +324,7 @@ class TestBrokerageContribution:
         def make(earmark):
             return FinancialPlan(
                 income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-                housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+                residence=Residence(monthly_rent=0),
                 lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                            annual_medical_oop=0, medical_auto_scale=False),
                 investments=InvestmentProfile(
@@ -353,7 +353,7 @@ class TestBrokerageContribution:
         This is the correct way to test cash flow stress — not via earmark alone."""
         plan = FinancialPlan(
             income=IncomeProfile(20_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=2_500),
+            residence=Residence(monthly_rent=2_500),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -414,7 +414,7 @@ class TestCollegeCosts:
         """Child born in year 1 should not have college costs until year 19."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=500_000, annual_market_return=0.0,
@@ -432,7 +432,7 @@ class TestCollegeCosts:
         """529 balance should decrease in college years."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -452,7 +452,7 @@ class TestCollegeCosts:
         # Seed 529 balance manually by first running with contributions
         plan2 = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -526,7 +526,7 @@ class TestCollegeCosts:
         """Two children in college simultaneously doubles cost and AOTC."""
         plan = FinancialPlan(
             income=IncomeProfile(70_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=500_000, annual_market_return=0.0,
@@ -557,7 +557,7 @@ class TestCollegeCosts:
         grow again after college — confusing the chart and overstating invested assets."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -597,7 +597,7 @@ class TestCollegeCosts:
         def make(early, late):
             return FinancialPlan(
                 income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-                housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+                residence=Residence(monthly_rent=0),
                 lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,
                                            annual_medical_oop=0,medical_auto_scale=False),
                 investments=InvestmentProfile(current_liquid_cash=500_000,
@@ -623,7 +623,7 @@ class TestCollegeCosts:
         """After the switch, 529 growth rate matches late_529_return."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,
                                        annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=500_000,
@@ -654,7 +654,7 @@ class TestCollegeCosts:
         def make(market_return):
             return FinancialPlan(
                 income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-                housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+                residence=Residence(monthly_rent=0),
                 lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,
                                            annual_medical_oop=0,medical_auto_scale=False),
                 investments=InvestmentProfile(current_liquid_cash=500_000,
@@ -685,7 +685,7 @@ class TestCollegeCosts:
         """Net worth components sum correctly when 529 uses glide path rates."""
         plan = FinancialPlan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,
                                        annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=300_000,
@@ -715,7 +715,7 @@ class TestParentCareCosts:
     def _parent_plan(self, care_cost, events=None, start_active=True):
         return FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(
                 annual_vacation=0, monthly_other_recurring=0,
                 annual_medical_oop=0, medical_auto_scale=False,
@@ -746,7 +746,7 @@ class TestParentCareCosts:
         """Parent care starts via timeline event."""
         plan = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(
                 annual_vacation=0, monthly_other_recurring=0,
                 annual_medical_oop=0, medical_auto_scale=False,
@@ -766,7 +766,7 @@ class TestParentCareCosts:
         # To use start/stop events properly, set cost=0 initially:
         plan2 = FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(
                 annual_vacation=0, monthly_other_recurring=0,
                 annual_medical_oop=0, medical_auto_scale=False,
@@ -810,7 +810,7 @@ class TestParentCareCosts:
     def test_parent_care_inflates_with_inflation(self):
         plan = FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(
                 annual_vacation=0, monthly_other_recurring=0,
                 annual_medical_oop=0, medical_auto_scale=False,
@@ -848,7 +848,7 @@ class TestIntegrationAllFeatures:
         plan = FinancialPlan(
             income=IncomeProfile(180_000, FilingStatus.SINGLE, State.GEORGIA,
                                  spouse_gross_annual_income=80_000),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=2_000),
+            residence=Residence(monthly_rent=2_000),
             lifestyle=LifestyleProfile(
                 monthly_childcare=2_500, annual_medical_oop=3_000, medical_auto_scale=True,
                 annual_vacation=8_000, monthly_other_recurring=500,
@@ -948,7 +948,7 @@ class TestAutoInvestSurplus:
         """When spending exceeds income, uninvested_cash should drain before brokerage."""
         plan = FinancialPlan(
             income=IncomeProfile(80_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -1023,7 +1023,7 @@ class TestCarPurchases:
         plan_car  = self._plan()
         plan_none = FinancialPlan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=300_000,annual_market_return=0.0,annual_inflation_rate=0.0,annual_salary_growth_rate=0.0),
             strategies=StrategyToggles(maximize_hsa=False,maximize_401k=False),
@@ -1040,7 +1040,7 @@ class TestCarPurchases:
         plan_car  = self._plan(down=5_000)
         plan_none = FinancialPlan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=300_000,annual_market_return=0.0,annual_inflation_rate=0.0,annual_salary_growth_rate=0.0,taxable_dividend_yield=0.0),
             strategies=StrategyToggles(maximize_hsa=False,maximize_401k=False),
@@ -1133,7 +1133,7 @@ class TestCarPurchases:
         plan2 = self._plan(num_cars=2, down=5_000)
         plan0 = FinancialPlan(
             income=IncomeProfile(150_000,FilingStatus.SINGLE,State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=300_000,annual_market_return=0.0,annual_inflation_rate=0.0,annual_salary_growth_rate=0.0),
             strategies=StrategyToggles(maximize_hsa=False,maximize_401k=False),
@@ -1158,7 +1158,7 @@ class TestCarPurchases:
         """Without a CarProfile, all car fields on snapshots should be zero."""
         plan = FinancialPlan(
             income=IncomeProfile(150_000,FilingStatus.SINGLE,State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=300_000,annual_market_return=0.0,annual_inflation_rate=0.0,annual_salary_growth_rate=0.0),
             strategies=StrategyToggles(maximize_hsa=False,maximize_401k=False),
@@ -1189,7 +1189,7 @@ class TestCarPurchases:
         """kids_car is purchased in the year each child graduates college."""
         plan = FinancialPlan(
             income=IncomeProfile(150_000,FilingStatus.SINGLE,State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,
                                        annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=500_000,annual_market_return=0.0,
@@ -1218,7 +1218,7 @@ class TestCarPurchases:
         """Each child gets their own car at their own graduation year."""
         plan = FinancialPlan(
             income=IncomeProfile(150_000,FilingStatus.SINGLE,State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,
                                        annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=500_000,annual_market_return=0.0,
@@ -1254,7 +1254,7 @@ class TestCarPurchases:
         """Without kids_car configured, no graduation-linked car purchases occur."""
         plan = FinancialPlan(
             income=IncomeProfile(150_000,FilingStatus.SINGLE,State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0,monthly_other_recurring=0,
                                        annual_medical_oop=0,medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=500_000,annual_market_return=0.0,
@@ -1287,7 +1287,7 @@ class TestChildBirthYearOverrideRegression:
         """child_birth_year_override=0 must use year 0, not the event year."""
         plan = FinancialPlan(
             income=IncomeProfile(70_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=500_000,
@@ -1315,7 +1315,7 @@ class TestChildBirthYearOverrideRegression:
         """Negative overrides (already born) were never affected by the bug."""
         plan = FinancialPlan(
             income=IncomeProfile(70_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=300_000, annual_market_return=0.0,
@@ -1344,7 +1344,7 @@ class TestMonteCarloLiquidity:
     def _plan(self, income=120_000, liquid_cash=50_000, rent=1_500, years=15):
         return make_plan(
             income=IncomeProfile(income, FilingStatus.SINGLE, State.TEXAS),
-            housing=renting_housing(rent),
+            residence=Residence(monthly_rent=rent),
             lifestyle=LifestyleProfile(annual_vacation=5_000, monthly_other_recurring=500,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=investments(current_liquid_cash=liquid_cash,
@@ -1381,7 +1381,7 @@ class TestMonteCarloLiquidity:
         """A plan with income far below housing costs should produce non-zero liquidity risk."""
         plan = FinancialPlan(
             income=IncomeProfile(40_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(400_000, 80_000, 0.07),
+            **owning(400_000, 80_000, 0.07),
             lifestyle=LifestyleProfile(annual_vacation=5_000, monthly_other_recurring=1_000,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=150_000, annual_market_return=0.08,
@@ -1396,7 +1396,7 @@ class TestMonteCarloLiquidity:
         """A well-funded plan with strong income should stay liquid in all simulations."""
         plan = FinancialPlan(
             income=IncomeProfile(300_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(annual_vacation=0, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=500_000, annual_market_return=0.07,
@@ -1452,7 +1452,7 @@ class TestCashBuffer:
     def _plan(self, buffer_months=0.0, income=120_000):
         return make_plan(
             income=IncomeProfile(income, FilingStatus.SINGLE, State.TEXAS),
-            housing=renting_housing(1_500),
+            residence=Residence(monthly_rent=1_500),
             lifestyle=LifestyleProfile(annual_vacation=5_000, monthly_other_recurring=500,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=investments(current_liquid_cash=50_000, annual_market_return=0.07,
@@ -1533,18 +1533,10 @@ class TestExportFidelity:
                 state=State.GEORGIA,
                 other_state_flat_rate=0.07,
             ),
-            housing=HousingProfile(
-                home_price=600_000, down_payment=120_000, interest_rate=0.068,
-                loan_term_years=30,
-                annual_property_tax_rate=0.015,
-                annual_insurance=3_500,
-                annual_maintenance_rate=0.012,
-                monthly_hoa=80,
-                pmi_annual_rate=0.006,
-                is_renting=False,
-                monthly_rent=0.0,
-                annual_rent_increase_rate=0.04,
-            ),
+            properties=[home(600_000, 120_000, 0.068, bought=2024, loan_term_years=20, property_tax_rate=0.015, insurance=3_500,
+                             maintenance_rate=0.012, monthly_hoa=80, pmi_rate=0.006),
+                        home(600_000, 120_000, 0.068, name="Next home")],
+            residence=Residence("Home", monthly_rent=1_500, annual_rent_increase_rate=0.04),
             lifestyle=LifestyleProfile(
                 monthly_childcare=2_500,
                 num_children=1,
@@ -1592,10 +1584,7 @@ class TestExportFidelity:
                 ),
                 TimelineEvent(
                     year=2, description="Buy home",
-                    buy_home=True, new_home_price=600_000,
-                    new_home_down_payment=120_000,
-                    new_home_interest_rate=0.068,
-                    sell_current_home=False,
+                    buy="Next home", move_to="Next home",
                     buyer_closing_cost_rate=0.025,
                     seller_closing_cost_rate=0.055,
                 ),
@@ -1659,8 +1648,7 @@ class TestExportFidelity:
             birthday=date(date.today().year - 29, 6, 15),   # matches current_age=29
         )
 
-    def _sidebar_merge(self, loaded: FinancialPlan, sidebar_income=None,
-                       sidebar_is_renting=None, sidebar_spouse=0) -> FinancialPlan:
+    def _sidebar_merge(self, loaded: FinancialPlan, sidebar_income=None) -> FinancialPlan:
         """
         Simulate what build_sidebar() does: merge sidebar-controlled fields
         on top of the loaded plan using dataclasses.replace().
@@ -1673,19 +1661,6 @@ class TestExportFidelity:
             loaded.income,
             gross_annual_income=sidebar_income or loaded.income.gross_annual_income,
         )
-
-        # Housing — sidebar only controls 3-4 fields; rest come from loaded plan
-        if sidebar_is_renting is True:
-            housing = dataclasses.replace(
-                loaded.housing,
-                home_price=0.0, down_payment=0.0, interest_rate=0.0,
-                is_renting=True, monthly_rent=loaded.housing.monthly_rent,
-            )
-        else:
-            housing = dataclasses.replace(
-                loaded.housing,
-                is_renting=False,
-            )
 
         # Lifestyle — sidebar controls 7 fields; 5 come from loaded plan
         lifestyle = dataclasses.replace(
@@ -1708,7 +1683,7 @@ class TestExportFidelity:
         )
 
         return dataclasses.replace(
-            loaded, income=income, housing=housing, lifestyle=lifestyle,
+            loaded, income=income, lifestyle=lifestyle,
             investments=investments, strategies=strategies,
         )
 
@@ -1747,20 +1722,6 @@ class TestExportFidelity:
         restored = _dict_to_plan(_plan_to_dict(plan))
         self._assert_plans_equal(plan, restored, "config round-trip: ")
 
-    def test_housing_non_ui_fields_preserved_in_merge(self):
-        """loan_term_years, property tax, insurance, maintenance, pmi, rent_increase
-        must survive a sidebar merge that only touches home_price/rate/down."""
-        import dataclasses
-        plan = self._full_plan()
-        merged = self._sidebar_merge(plan)
-
-        assert merged.housing.loan_term_years          == plan.housing.loan_term_years
-        assert merged.housing.annual_property_tax_rate == plan.housing.annual_property_tax_rate
-        assert merged.housing.annual_insurance         == plan.housing.annual_insurance
-        assert merged.housing.annual_maintenance_rate  == plan.housing.annual_maintenance_rate
-        assert merged.housing.pmi_annual_rate          == plan.housing.pmi_annual_rate
-        assert merged.housing.annual_rent_increase_rate == plan.housing.annual_rent_increase_rate
-
     def test_lifestyle_non_ui_fields_preserved_in_merge(self):
         """medical_auto_scale, multiplier, per_child, wedding_fund, parent_care
         must not be reset to defaults by a sidebar merge."""
@@ -1785,7 +1746,7 @@ class TestExportFidelity:
         """partner_salary_growth_rate must survive even when spouse income = 0 in sidebar."""
         plan = self._full_plan()
         # Simulate sidebar with spouse=0 (partner not shown)
-        merged = self._sidebar_merge(plan, sidebar_spouse=0)
+        merged = self._sidebar_merge(plan)
         assert merged.investments.partner_salary_growth_rate == plan.investments.partner_salary_growth_rate
 
     def test_strategies_roth_amount_preserved(self):
@@ -1854,20 +1815,6 @@ class TestExportFidelity:
         plan = dataclasses.replace(self._full_plan(), car=None)
         merged = self._sidebar_merge(plan)
         assert merged.car is None
-
-    def test_renting_plan_preserves_rent_increase_rate(self):
-        """When is_renting=True, annual_rent_increase_rate must survive."""
-        import dataclasses
-        plan = dataclasses.replace(
-            self._full_plan(),
-            housing=HousingProfile(
-                home_price=0, down_payment=0, interest_rate=0.0,
-                is_renting=True, monthly_rent=2_000,
-                annual_rent_increase_rate=0.05,
-            ),
-        )
-        merged = self._sidebar_merge(plan, sidebar_is_renting=True)
-        assert merged.housing.annual_rent_increase_rate == 0.05
 
     def test_full_plan_config_roundtrip_is_lossless(self):
         """End-to-end: _plan_to_dict → _dict_to_plan → merge → _plan_to_dict
@@ -2525,7 +2472,7 @@ class TestMCLiquidityWithBuffer:
     def _tight_plan(self, buffer_months):
         return FinancialPlan(
             income=IncomeProfile(40_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(400_000, 80_000, 0.07),
+            **owning(400_000, 80_000, 0.07),
             lifestyle=LifestyleProfile(annual_vacation=5_000, monthly_other_recurring=1_000,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=150_000,
@@ -2568,7 +2515,7 @@ class TestCumulativeInflationFix:
     def _plan(self, inflation=0.03):
         return make_plan(
             income=IncomeProfile(150_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=renting_housing(1_000),
+            residence=Residence(monthly_rent=1_000),
             lifestyle=LifestyleProfile(annual_vacation=5_000, monthly_other_recurring=500,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=investments(current_liquid_cash=200_000, annual_market_return=0.08,
@@ -2598,8 +2545,7 @@ class TestCumulativeInflationFix:
         import dataclasses
         plan = dataclasses.replace(
             self._plan(0.0),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=1_000,
-                                   annual_rent_increase_rate=0.0),
+            residence=Residence(monthly_rent=1_000, annual_rent_increase_rate=0.0),
         )
         snaps = ProjectionEngine(plan).run_deterministic()
         h1 = snaps[0].annual_housing_cost
@@ -2640,7 +2586,7 @@ class TestMCCalculationAudit:
     def _plan(self, **kw):
         defaults = dict(
             income=IncomeProfile(100_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=renting_housing(1_000, annual_rent_increase_rate=0.03),
+            residence=Residence(monthly_rent=1_000, annual_rent_increase_rate=0.03),
             lifestyle=zero_lifestyle(),
             investments=investments(current_liquid_cash=0),
             projection_years=5,
@@ -2685,8 +2631,7 @@ class TestMCCalculationAudit:
         import dataclasses
         plan = dataclasses.replace(
             self._plan(),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=1_000,
-                                   annual_rent_increase_rate=0.05),
+            residence=Residence(monthly_rent=1_000, annual_rent_increase_rate=0.05),
             investments=InvestmentProfile(current_liquid_cash=200_000, annual_market_return=0.0,
                                           annual_inflation_rate=0.03, annual_salary_growth_rate=0.0),
         )
@@ -2699,8 +2644,7 @@ class TestMCCalculationAudit:
         import dataclasses
         plan = dataclasses.replace(
             self._plan(),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=1_000,
-                                   annual_rent_increase_rate=0.03),
+            residence=Residence(monthly_rent=1_000, annual_rent_increase_rate=0.03),
             investments=InvestmentProfile(current_liquid_cash=200_000, annual_market_return=0.0,
                                           annual_inflation_rate=0.03, annual_salary_growth_rate=0.0),
         )
@@ -2716,8 +2660,7 @@ class TestMCCalculationAudit:
         import dataclasses
         plan = dataclasses.replace(
             self._plan(),
-            housing=HousingProfile(0,0,0.0,is_renting=True,monthly_rent=0,
-                                   annual_rent_increase_rate=0.0),
+            residence=Residence(monthly_rent=0, annual_rent_increase_rate=0.0),
             lifestyle=LifestyleProfile(annual_vacation=10_000, monthly_other_recurring=0,
                                        annual_medical_oop=0, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=200_000, annual_market_return=0.0,
@@ -2890,7 +2833,7 @@ class TestBackdoorRoth:
         """When expenses exceed income, Roth basis is drawn before brokerage."""
         tight = FinancialPlan(
             income=IncomeProfile(55_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=4_500),
+            residence=Residence(monthly_rent=4_500),
             lifestyle=LifestyleProfile(annual_vacation=8_000, monthly_other_recurring=1_500,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -2906,7 +2849,7 @@ class TestBackdoorRoth:
         )
         no_roth = FinancialPlan(
             income=IncomeProfile(55_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=4_500),
+            residence=Residence(monthly_rent=4_500),
             lifestyle=LifestyleProfile(annual_vacation=8_000, monthly_other_recurring=1_500,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -2927,7 +2870,7 @@ class TestBackdoorRoth:
         """When drawn against, basis and balance decrease but never below 0."""
         tight = FinancialPlan(
             income=IncomeProfile(55_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=4_500),
+            residence=Residence(monthly_rent=4_500),
             lifestyle=LifestyleProfile(annual_vacation=8_000, monthly_other_recurring=1_500,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=InvestmentProfile(
@@ -2947,7 +2890,7 @@ class TestBackdoorRoth:
         """Years 1-4: roth_vested_basis = 0, contributions are locked."""
         snaps = self._project(FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=50_000,
                 annual_roth_ira_contribution=7_000, annual_market_return=0.0,
@@ -2963,7 +2906,7 @@ class TestBackdoorRoth:
         """Year 6: year-1 contribution ($7k) becomes penalty-free (5-year clock elapsed)."""
         snaps = self._project(FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=50_000,
                 annual_roth_ira_contribution=7_000, annual_market_return=0.0,
@@ -2978,7 +2921,7 @@ class TestBackdoorRoth:
         """Year 10: 5 annual vintages ($7k each) have vested → $35k total."""
         snaps = self._project(FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=50_000,
                 annual_roth_ira_contribution=7_000, annual_market_return=0.0,
@@ -2993,7 +2936,7 @@ class TestBackdoorRoth:
         """Pre-existing Roth balance is assumed ≥5 years old and fully penalty-free."""
         snaps = self._project(FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=0),
+            residence=Residence(monthly_rent=0),
             lifestyle=LifestyleProfile(),
             investments=InvestmentProfile(current_liquid_cash=50_000,
                 current_roth_ira_balance=30_000, annual_roth_ira_contribution=0,
@@ -3012,7 +2955,7 @@ class TestBackdoorRoth:
         def _tight(roth_balance, brokerage):
             return FinancialPlan(
                 income=IncomeProfile(50_000, FilingStatus.SINGLE, State.TEXAS),
-                housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=4_000),
+                residence=Residence(monthly_rent=4_000),
                 lifestyle=LifestyleProfile(annual_vacation=6_000, monthly_other_recurring=1_000,
                                            annual_medical_oop=3_000, medical_auto_scale=False),
                 investments=InvestmentProfile(current_liquid_cash=0,
@@ -3033,7 +2976,7 @@ class TestBackdoorRoth:
         """Years 1-5: new contributions are locked; deficit goes to brokerage instead."""
         tight = FinancialPlan(
             income=IncomeProfile(55_000, FilingStatus.SINGLE, State.TEXAS),
-            housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=4_500),
+            residence=Residence(monthly_rent=4_500),
             lifestyle=LifestyleProfile(annual_vacation=8_000, monthly_other_recurring=1_500,
                                        annual_medical_oop=3_000, medical_auto_scale=False),
             investments=InvestmentProfile(current_liquid_cash=0, current_brokerage_balance=100_000,

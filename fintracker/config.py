@@ -30,7 +30,7 @@ import yaml
 
 from fintracker.models import (
     BusinessProfile, CarProfile, ChildcarePhase, ChildcareProfile, EmployerMatch, MatchTier, KidCarProfile, CollegeProfile, FilingStatus, RetirementProfile, State,
-    IncomeProfile, HousingProfile, LifestyleProfile,
+    IncomeProfile, Property, Residence, LifestyleProfile,
     InvestmentProfile, StrategyToggles, Deadline, TimelineEvent, FinancialPlan, EVENT_AMOUNTS,
     Failsafe, FailsafeCondition, FailsafeAction,
 )
@@ -131,17 +131,22 @@ _INCOME_SPEC = [
     ("spouse_gross_annual_income", float, 0),
 ]
 
-_HOUSING_SPEC = [
-    ("home_price", float, 400_000),
+_PROPERTY_SPEC = [
+    ("name", str, ""),
+    ("price", float, 400_000),
     ("down_payment", float, 80_000),
     ("interest_rate", float, 0.065),
+    ("bought", _opt(int), None),
     ("loan_term_years", int, 30),
-    ("annual_property_tax_rate", float, 0.012),
-    ("annual_insurance", float, 2_000),
-    ("annual_maintenance_rate", float, 0.01),
-    ("pmi_annual_rate", float, 0.005),
+    ("property_tax_rate", float, 0.012),
+    ("insurance", float, 2_000),
+    ("maintenance_rate", float, 0.01),
+    ("pmi_rate", float, 0.005),
     ("monthly_hoa", float, 0),
-    ("is_renting", bool, False),
+]
+
+_RESIDENCE_SPEC = [
+    ("live_in", _raw, None),
     ("monthly_rent", float, 0),
     ("annual_rent_increase_rate", float, 0.03),
 ]
@@ -290,7 +295,6 @@ _KID_CAR_SPEC = [
     ("buy_at_age", _raw, None),
 ]
 
-# home_price_override is a load-only back-compat alias (not serialised).
 _EVENT_SPEC = [
     ("year", int, 0),
     ("description", str, ""),
@@ -307,11 +311,9 @@ _EVENT_SPEC = [
     ("new_child", bool, False),
     ("new_pet", bool, False),
     ("marriage", bool, False),
-    ("buy_home", bool, False),
-    ("new_home_price", _opt_falsy(float), None),
-    ("new_home_down_payment", _opt_falsy(float), None),
-    ("new_home_interest_rate", _opt_falsy(float), None),
-    ("sell_current_home", bool, True),
+    ("buy", _raw, None),
+    ("sell", _raw, None),
+    ("move_to", _raw, None),
     ("buyer_closing_cost_rate", float, 0.02),
     ("seller_closing_cost_rate", float, 0.06),
     ("extra_one_time_expense", float, 0),
@@ -406,11 +408,30 @@ def _auto_estimate_ss(rp: RetirementProfile, income: IncomeProfile) -> None:
         credits=credits, haircut=rp.social_security_haircut)
 
 
+def _check_homes(plan: FinancialPlan) -> None:
+    """Every home is bought once, before you live in it or sell it."""
+    names = [h.name for h in plan.properties]
+    if len(set(names)) < len(names):
+        raise ValueError("Each property needs its own name.")
+    if any((h.bought or 0) > date.today().year for h in plan.properties):
+        raise ValueError("`bought` is for homes you already own. For a later purchase, add an event that buys it.")
+    owned = {h.name for h in plan.properties if h.bought}
+    if plan.residence.live_in and plan.residence.live_in not in owned:
+        raise ValueError(f"You live in {plan.residence.live_in}, so list it under `properties` with the year you `bought` it.")
+    for e in sorted(plan.timeline_events, key=lambda e: e.year):
+        if e.buy and (e.buy in owned or e.buy not in names) or e.sell and e.sell not in owned:
+            raise ValueError(f'"{e.description}" must buy a listed property you don\'t own yet, or sell one you do.')
+        owned = owned - {e.sell} | {e.buy}
+        if e.move_to not in owned | {None, "rent"}:
+            raise ValueError(f'"{e.description}" moves you to {e.move_to}, which you don\'t own then.')
+
+
 def fill_derived(plan: FinancialPlan) -> None:
     """Check the reference year; derive each person's age this year and Social Security."""
     this_year, rp = date.today().year, plan.retirement
     if plan.lock_to_reference and not 0 < (plan.reference_year or 0) <= this_year:
         raise ValueError("`lock_to_reference: true` needs a `reference_year` no later than this year.")
+    _check_homes(plan)
     if rp is None:
         return
     if plan.birthday is None:
@@ -424,7 +445,9 @@ def fill_derived(plan: FinancialPlan) -> None:
 
 def _dict_to_plan(d: dict) -> FinancialPlan:
     income   = _build(IncomeProfile, d.get("income", {}), _INCOME_SPEC)
-    housing  = _build(HousingProfile, d.get("housing", {}), _HOUSING_SPEC)
+    if "housing" in d or any("buy_home" in e for e in d.get("timeline_events") or []):
+        raise ValueError("`housing` and `buy_home` are no longer supported. List your homes under `properties`, "
+                         "say where you live in `residence`, and use `buy`, `sell` and `move_to` in events.")
 
     l_d = d.get("lifestyle", {})
     lifestyle = _build(
@@ -455,7 +478,8 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
     plan = _build(
         FinancialPlan, d, _PLAN_SPEC,
         income=income,
-        housing=housing,
+        properties=[_build(Property, h, _PROPERTY_SPEC) for h in d.get("properties") or []],
+        residence=_build(Residence, d.get("residence") or {}, _RESIDENCE_SPEC),
         lifestyle=lifestyle,
         investments=investments,
         strategies=strategies,
@@ -474,9 +498,7 @@ def _dict_to_plan(d: dict) -> FinancialPlan:
 
 
 def _dict_to_event(e: dict) -> TimelineEvent:
-    # home_price_override is a load-only back-compat alias, so it lives outside the spec.
     return _build(TimelineEvent, e, _EVENT_SPEC,
-                  home_price_override=e.get("home_price_override"),
                   amounts={k: float(e[k]) for k in EVENT_AMOUNTS if e.get(k) is not None})
 
 
@@ -568,7 +590,8 @@ def _plan_to_dict(plan: FinancialPlan) -> dict:
     d: dict = {
         **_dump(plan, _PLAN_SPEC),
         "income": _dump(plan.income, _INCOME_SPEC),
-        "housing": _dump(plan.housing, _HOUSING_SPEC),
+        "properties": [_dump(h, _PROPERTY_SPEC) for h in plan.properties],
+        "residence": _dump(plan.residence, _RESIDENCE_SPEC),
         "lifestyle": lifestyle,
         "investments": investments,
         "strategies": _dump(plan.strategies, _STRATEGIES_SPEC),
@@ -607,7 +630,8 @@ def _default_plan() -> FinancialPlan:
     return FinancialPlan(
         income=IncomeProfile(gross_annual_income=120_000,
                              filing_status=FilingStatus.SINGLE, state=State.GEORGIA),
-        housing=HousingProfile(home_price=400_000, down_payment=80_000, interest_rate=0.065),
+        properties=[Property("Home", 400_000, 80_000, 0.065, bought=date.today().year)],
+        residence=Residence("Home"),
         lifestyle=LifestyleProfile(annual_medical_oop=3_000, annual_vacation=5_000,
                                    monthly_other_recurring=500),
         investments=InvestmentProfile(current_liquid_cash=100_000, annual_401k_contribution=23_000,

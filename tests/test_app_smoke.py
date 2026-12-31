@@ -161,13 +161,13 @@ def _open(plan, section):
 def _full_plan(**kw):
     from datetime import date
     from fintracker.models import CarProfile, CollegeProfile, KidCarProfile, RetirementProfile
-    from tests.builders import make_plan
-    return make_plan(**{"car": CarProfile(kids_car=KidCarProfile()), "college": CollegeProfile(),
+    from tests.builders import home, make_plan
+    return make_plan(**{"properties": [home(300_000, 60_000, 0.06), home(200_000, 40_000, 0.06, name="Cabin")], "car": CarProfile(kids_car=KidCarProfile()), "college": CollegeProfile(),
                         "retirement": RetirementProfile(), "birthday": date(1996, 5, 24), **kw})
 
 
 @pytest.mark.parametrize("section, cls, part", [
-    ("🏠 Housing", "HousingProfile", lambda p: p.housing), ("🌿 Lifestyle", "LifestyleProfile", lambda p: p.lifestyle),
+    ("🏠 Housing", "Property1", lambda p: p.properties[1]), ("🏠 Housing", "Residence", lambda p: p.residence), ("🌿 Lifestyle", "LifestyleProfile", lambda p: p.lifestyle),
     ("📊 Investments", "InvestmentProfile", lambda p: p.investments), ("🎯 Strategies", "StrategyToggles", lambda p: p.strategies),
     ("🚗 Car", "KidCarProfile", lambda p: p.car.kids_car), ("🏖️ Retirement", "RetirementProfile", lambda p: p.retirement),
     ("🎓 College", "CollegeProfile", lambda p: p.college)])
@@ -254,3 +254,37 @@ def test_unusual_values_survive_their_section():
     assert saved.lifestyle.childcare_profile.phases == phases and saved.lifestyle.annual_pet_cost == 700
     assert saved.strategies.retirement_withdrawal_order == ["brokerage", "retirement_401k"]
     assert (saved.investments.taxable_dividend_yield, saved.investments.salary_growth_peak_age) == (0.03, 50)
+
+
+def test_properties_can_be_added_renamed_and_lived_in():
+    from fintracker.models import TimelineEvent
+    saved = lambda: at.session_state["loaded_plan"]
+    at = _open(_full_plan(timeline_events=[TimelineEvent(5, "Buy cabin", buy="Cabin", move_to="Cabin")]), "🏠 Housing")
+    at.text_input(key="w_Property1_name").set_value("Lake cabin").run()
+    assert saved().properties[1].name == "Lake cabin"
+    assert (saved().timeline_events[0].buy, saved().timeline_events[0].move_to) == ("Lake cabin", "Lake cabin")
+    at.number_input(key="w_n_properties").set_value(3).run()
+    assert [h.name for h in saved().properties] == ["Home", "Lake cabin", "Property 3"] and not at.exception
+    at.selectbox(key="w_live_in_3").set_value(0).run()
+    assert "bought" in at.error[0].value and not at.exception          # says what is missing
+    at.number_input(key="w_Property0_bought").set_value(2020).run()
+    assert saved().residence.live_in == "Home" and not at.error
+    at.text_input(key="w_Property0_name").set_value("Bungalow").run()
+    at.run()
+    assert saved().residence.live_in == "Bungalow" and not at.error
+
+
+def test_an_event_can_buy_sell_and_move():
+    from fintracker.models import Residence
+    from tests.builders import home
+    at = _open(_full_plan(properties=[home(300_000, 60_000, 0.06, bought=2020), home(200_000, 40_000, 0.06, name="Cabin")],
+                          residence=Residence("Home")), "🗓️ Events")
+    at.sidebar.number_input[0].set_value(1).run()
+    for key, value in (("sell", "Home"), ("buy", "Cabin"), ("move_to", "Cabin")):
+        at.selectbox(key=f"w_ev_{key}_0").set_value(value)
+    at.run()
+    at.number_input(key="w_ev_seller_closing_cost_rate_0").set_value(5.0).run()
+    event, = at.session_state["loaded_plan"].timeline_events
+    assert (event.sell, event.buy, event.move_to, event.seller_closing_cost_rate) == ("Home", "Cabin", "Cabin", 0.05)
+    at.selectbox(key="w_ev_buy_0").set_value(None).run()
+    assert "moves you to Cabin" in at.error[0].value and not at.exception

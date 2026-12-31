@@ -75,7 +75,7 @@ class FailsafeController:
         is a forward-looking, unitless ratio (see ``pv_future_medical``) — set
         ``present_value: false`` on its condition since it is already unit-free.
         """
-        home_equity = state.home_value - state.mortgage_balance
+        home_equity = sum(h.value(year) - h.balance(year) for h in state.homes)
         cash = state.uninvested_cash + state.cash_buffer
         net_worth = (state.retirement_balance + state.hsa_balance
                      + state.college_529_balance + state.roth_ira_balance

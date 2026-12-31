@@ -11,9 +11,10 @@ defaults, so callers pass just the fields they care about, e.g.::
     make_plan(income=IncomeProfile(...), projection_years=5)
     investments(current_liquid_cash=200_000, annual_salary_growth_rate=0.05)
 """
+from fintracker.constants import TAX_YEAR
 from fintracker.models import (
     FilingStatus, State,
-    IncomeProfile, HousingProfile, LifestyleProfile,
+    IncomeProfile, LifestyleProfile, Property, Residence,
     InvestmentProfile, StrategyToggles, FinancialPlan,
 )
 
@@ -46,20 +47,24 @@ def zero_lifestyle(**kw) -> LifestyleProfile:
     })
 
 
-def renting_housing(monthly_rent=0, **kw) -> HousingProfile:
-    """A renting HousingProfile (no home, no mortgage)."""
-    return HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=monthly_rent, **kw)
+def home(price, down_payment, interest_rate, name="Home", **terms) -> Property:
+    """A property; pass ``bought`` for one you already own."""
+    return Property(name, price, down_payment, interest_rate, **terms)
+
+
+def owning(*args, more=(), **terms) -> dict:
+    """Plan fields for living in a home bought and paid for this year, plus any ``more`` homes to buy later."""
+    return {"properties": [home(*args, bought=TAX_YEAR, **terms), *more], "residence": Residence("Home")}
 
 
 def make_plan(**overrides) -> FinancialPlan:
     """Zero-growth baseline plan: renting, no active strategies, 10-year horizon.
 
-    Override any FinancialPlan component (income, housing, lifestyle,
+    Override any FinancialPlan component (income, properties, residence, lifestyle,
     investments, strategies, timeline_events, projection_years, ...).
     """
     return FinancialPlan(**{
         "income": IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-        "housing": renting_housing(),
         "lifestyle": LifestyleProfile(),
         "investments": investments(current_liquid_cash=500_000),
         "strategies": StrategyToggles(maximize_hsa=False, maximize_401k=False),

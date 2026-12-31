@@ -121,11 +121,15 @@ income:
   filing_status: single                # single | married_filing_jointly | head_of_household
   state: GA                            # GA | CA | NY | TX | FL | WA | IL | NC | VA | CO | OTHER
 
-housing:
-  is_renting: false
-  home_price: 400000                   # current
-  down_payment: 80000                  # current
-  interest_rate: 0.065
+properties:                            # every home you own or will buy
+  - name: Home
+    price: 400000                      # what you paid
+    down_payment: 80000
+    interest_rate: 0.065
+    bought: 2026                       # leave out for a home an event buys later
+
+residence:
+  live_in: Home                        # leave out and set monthly_rent if you rent
 
 investments:
   current_liquid_cash: 100000          # current
@@ -416,8 +420,9 @@ All fields are optional unless noted. Multiple events can fire in the same year.
 | `partner_resume_working` | bool | Partner resumes; pair with `partner_income_change` |
 | `start_parent_care` | bool | Activates `annual_parent_care_cost` from lifestyle |
 | `stop_parent_care` | bool | Deactivates parent care cost |
-| `buy_home` | bool | Purchases a new home; optionally sells current |
-| `sell_current_home` | bool | Captures equity (minus seller closing costs) into brokerage |
+| `buy` | str | Name of a property to buy. Pays its down payment and closing costs |
+| `sell` | str | Name of a property to sell. Its equity (minus seller closing costs) goes into brokerage |
+| `move_to` | str | Name of the property you move into, or `rent` |
 | `buyer_closing_cost_rate` | float | Default 0.02 (2% of purchase price) |
 | `seller_closing_cost_rate` | float | Default 0.06 (6% of sale price) |
 | `extra_one_time_expense` | float | One-time cash outflow, in today's dollars (drains brokerage) |
@@ -435,7 +440,8 @@ from fintracker.projections import ProjectionEngine
 
 plan = FinancialPlan(
     income=IncomeProfile(150_000, FilingStatus.SINGLE, State.GEORGIA),
-    housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=1_800),
+    properties=[Property("House", price=550_000, down_payment=110_000, interest_rate=0.068)],
+    residence=Residence(monthly_rent=1_800),
     lifestyle=LifestyleProfile(annual_vacation=8_000, annual_medical_oop=3_000),
     investments=InvestmentProfile(
         current_liquid_cash=80_000,
@@ -451,9 +457,7 @@ plan = FinancialPlan(
     ),
     college=CollegeProfile(annual_cost_per_child=35_000, use_aotc_credit=True),
     timeline_events=[
-        TimelineEvent(year=2, description="Buy home", buy_home=True,
-                      new_home_price=550_000, new_home_down_payment=110_000,
-                      new_home_interest_rate=0.068, sell_current_home=False),
+        TimelineEvent(year=2, description="Buy home", buy="House", move_to="House"),
         TimelineEvent(year=3, description="Get married", marriage=True),
         TimelineEvent(year=4, description="First child", new_child=True),
     ],

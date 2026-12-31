@@ -13,7 +13,7 @@ to exact, hand-checkable withdrawals.
 import pytest
 
 from fintracker.models import (
-    FilingStatus, FinancialPlan, HousingProfile, IncomeProfile, InvestmentProfile,
+    Residence, FilingStatus, FinancialPlan, IncomeProfile, InvestmentProfile,
     LifestyleProfile, RetirementProfile, State, StrategyToggles,
 )
 from fintracker.projections import (
@@ -36,8 +36,7 @@ def _ret_plan(rent_month=1_000, brokerage=0.0, retirement=0.0, liquid=0.0,
             0.0,
             FilingStatus.MARRIED_FILING_JOINTLY if married else FilingStatus.SINGLE,
             State.TEXAS),
-        housing=HousingProfile(0, 0, 0.0, is_renting=True, monthly_rent=rent_month,
-                               annual_rent_increase_rate=0.0),
+        residence=Residence(monthly_rent=rent_month, annual_rent_increase_rate=0.0),
         lifestyle=zero_lifestyle(annual_self_ltc_cost=self_ltc,
                                  self_ltc_years_before_death=self_ltc_years_before_death),
         investments=investments(current_liquid_cash=liquid,
