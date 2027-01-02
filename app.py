@@ -283,6 +283,28 @@ def _childcare_phase_inputs(d_cp) -> ChildcareProfile:
     return ChildcareProfile(phases=phases)
 
 
+_INCOME_HELP = """
+**Enter yearly pay from work, before taxes and deductions:** salary, typical bonus, commissions and stock pay (RSUs).
+Don't subtract 401(k), HSA or health insurance.
+
+**Rule of thumb:** it comes from a job and stops when you retire.
+
+**Leave out (handled elsewhere):**
+- Employer 401(k) match, pension: Investments
+- Dividends, investment growth, gains on sales: calculated
+- Social Security: Retirement
+- 401(k)/IRA withdrawals: calculated
+- Business or self-employment profit: Business
+- One-time money, such as an inheritance: add an event, after tax
+
+**Not supported:**
+- Rental income, alimony, annuity payments
+- Savings account interest (cash earns 0%)
+
+**Uneven pay?** Use a cautious average. It repeats and grows every year.
+"""
+
+
 def _income_section(defaults) -> IncomeProfile:
     d_inc = defaults.income if defaults else None
     st.sidebar.header("💵 Income")
@@ -290,11 +312,13 @@ def _income_section(defaults) -> IncomeProfile:
         "Gross Annual Income  (own rate)",
         min_value=0, max_value=5_000_000, step=100,
         key=_seed("w_gross", _wd(d_inc, "gross_annual_income", 120_000, int)),
+        help=_INCOME_HELP,
     )
     spouse = st.sidebar.number_input(
         "Spouse Gross Income  (own rate)",
         min_value=0, max_value=5_000_000, step=5_000,
         key=_seed("w_spouse", _wd(d_inc, "spouse_gross_annual_income", 0, int)),
+        help="Same as above, for your spouse's pay.",
     )
     filing_opts = [f.value for f in FilingStatus]
     filing = st.sidebar.selectbox(
