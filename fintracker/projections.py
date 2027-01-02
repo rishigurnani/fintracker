@@ -34,7 +34,7 @@ from fintracker.constants import (
     ROTH_PHASEOUT_SINGLE, ROTH_PHASEOUT_MFJ, SS_WAGE_BASE,
     HOME_SALE_EXCLUSION_SINGLE, HOME_SALE_EXCLUSION_MFJ, MORTGAGE_INTEREST_DEBT_LIMIT,
     EXCESS_BUSINESS_LOSS_LIMIT_SINGLE, EXCESS_BUSINESS_LOSS_LIMIT_MFJ,
-    RMD_DIVISORS, RMD_TABLE_AGE, TAX_YEAR, dollars_401k, irmaa_annual_surcharge, limit_401k, tax_index,
+    RECAPTURE_RATE, RENTAL_LOSS_ALLOWANCE, RENTAL_LOSS_PHASEOUT, RMD_DIVISORS, RMD_TABLE_AGE, TAX_YEAR, dollars_401k, irmaa_annual_surcharge, limit_401k, tax_index,
 )
 from fintracker.finance_math import linear_phaseout, monthly_amortized_payment
 from fintracker.models import (
@@ -329,6 +329,11 @@ class EngineState:
     partner_share: float = 0.0      # your partner's fraction of retirement_balance
     roth_conversion: float = 0.0
     retirement_ordinary: float = 0.0
+    rent_received: float = 0.0           # after vacancy and the manager's fee
+    rental_profit: float = 0.0           # before the loss limit
+    rental_taxable: float = 0.0
+    unused_rental_losses: float = 0.0
+    recapture: float = 0.0               # depreciation taxed this year because its home was sold
     # Bracket-based tax rate on the next 401k/IRA dollars (None until first computed).
     wd_tax_rate: Optional[float] = None
 
@@ -434,6 +439,7 @@ class YearlySnapshot:
     roth_vested_basis: float
     annual_roth_contribution: float
     annual_business_income: float = 0.0
+    annual_rental_income: float = 0.0    # after vacancy and the manager's fee
     business_equity: float = 0.0
     # Car one-off costs (for display / debugging)
     car_purchase_cost: float = 0.0
@@ -704,7 +710,7 @@ class ProjectionEngine:
 
         Required balance = the present value of the ACTUAL projected cost of life
         after retirement. For every retirement year we take the real modelled
-        outflow (housing + lifestyle + car + taxes) net of Social Security, then discount
+        outflow (housing + lifestyle + car + taxes) net of Social Security and rent, then discount
         it back to the retirement year at ``expected_post_retirement_return``:
 
             required = Σ_t  max(0, cost_t + tax_t - ss_t) / (1 + r)^(t - retirement_year)
@@ -743,7 +749,7 @@ class ProjectionEngine:
             cost_t   = (s.annual_housing_cost + s.annual_lifestyle_cost
                         + s.annual_car_operating_cost + s.annual_tax_total
                         + s.annual_capital_gains_tax + s.annual_retirement_withdrawal_tax)
-            net_need = max(0.0, cost_t - ss_t)
+            net_need = max(0.0, cost_t - ss_t - s.annual_rental_income)
             required += net_need / (1 + r) ** (s.year - years_to_ret)
 
         # First retirement-year cost + SS at retirement, surfaced in the caption.
@@ -844,10 +850,12 @@ class ProjectionEngine:
         for home in p.properties:
             if home.bought:
                 self._own(state, home, home.bought - self.first_year + 1)
-        # What past events left behind: homes, children, changed amounts.
-        for ev in sorted(p.timeline_events, key=lambda e: e.year):
-            if ev.year < 1:
+        # What past years left behind: homes, children, changed amounts, depreciation.
+        for year in range(min([h.year_bought for h in state.homes] + [e.year for e in p.timeline_events], default=1), 1):
+            for ev in p.events_for_year(year):
                 self._apply_event(state, ev)
+            for home in self._rented(state, year):
+                home.depreciate()
         return state
 
     def _init_cars(self, car: Optional[CarProfile]) -> list[dict]:
@@ -881,11 +889,13 @@ class ProjectionEngine:
     def _apply_timeline_events(self, state: EngineState, year: int) -> None:
         p = self._plan
         state.realized_gains_ytd = 0.0   # reset the year's realized-gains tally
+        state.recapture = 0.0            # reset the year's depreciation taxed on sale
         state.purchase_taxable_wd = 0.0  # reset the year's purchase-driven 401k draw
         state.purchase_roth_wd = 0.0     # reset the year's purchase-driven Roth draw
         for ev in p.events_for_year(year):
             self._apply_event(state, ev)
         self._apply_auto_retirement(state, year)
+        self._rentals(state, year)
         self._retirement_distributions(state, year)   # after retiring: income is final
 
     def _apply_event(self, state: EngineState, ev: TimelineEvent) -> None:
@@ -1027,12 +1037,35 @@ class ProjectionEngine:
     def _sell(self, state: EngineState, home: OwnedHome, ev: TimelineEvent) -> None:
         value, costs = home.value(ev.year), home.value(ev.year) * ev.seller_closing_cost_rate
         state.brokerage_balance += max(0.0, max(0.0, value - home.balance(ev.year)) - costs)
-        # Taxable gain = sale price net of selling costs, minus the purchase price. The IRC §121
+        # Taxable gain = sale price net of selling costs, minus the purchase price. Depreciation
+        # deducted while it was rented is taxed first (recapture), at its own rate. The IRC §121
         # exclusion shelters the first $250k/$500k, but only on the home you live in. It goes
         # through realized_gains_ytd so it is taxed, and lifts MAGI (→ IRMAA), like any other gain.
         exclusion = 0.0 if home.terms.name != state.live_in else (
             HOME_SALE_EXCLUSION_MFJ if state.is_married else HOME_SALE_EXCLUSION_SINGLE)
-        state.realized_gains_ytd += max(0.0, value - costs - home.terms.price - exclusion)
+        gain = value - costs - home.terms.price + home.depreciated
+        recapture = min(home.depreciated, max(0.0, gain))
+        state.recapture += recapture
+        state.realized_gains_ytd += max(0.0, gain - recapture - exclusion)
+
+    @staticmethod
+    def _rented(state: EngineState, year: int) -> list[OwnedHome]:
+        return [h for h in state.homes if h.terms.monthly_rent_received and h.terms.name != state.live_in and h.year_bought <= year]
+
+    def _rentals(self, state: EngineState, year: int) -> None:
+        """The year's rent, and its profit after costs (not loan principal), depreciation and unused losses."""
+        rented, inf_f = self._rented(state, year), state.cumulative_inflation
+        state.rent_received, state.rental_taxable = sum(h.rent(inf_f) for h in rented), 0.0
+        costs = sum(h.cost(year, inf_f) - (h.balance(year) - h.balance(year + 1)) + h.depreciate() for h in rented)
+        state.rental_profit = state.rent_received + state.recapture - costs - state.unused_rental_losses
+
+    def _taxable_rent(self, state: EngineState, magi: float) -> float:
+        """Rental profit to tax. A loss beyond the allowance waits for later profit, or for the last rental's sale."""
+        has_rental = any(h.terms.monthly_rent_received for h in state.homes)
+        allowance = RENTAL_LOSS_ALLOWANCE * linear_phaseout(magi, *RENTAL_LOSS_PHASEOUT) if has_rental else math.inf
+        taxable = max(state.rental_profit, -allowance)
+        state.unused_rental_losses = taxable - state.rental_profit
+        return taxable
 
     # ------------------------------------------------------------------ #
     # Year computation — orchestrator + focused helpers                   #
@@ -1064,8 +1097,10 @@ class ProjectionEngine:
         # larger of these and the standard deduction. Shared by the income-tax and
         # capital-gains calls so both see the same deduction.
         deductions = self._itemized_deductions(state, year, inf_f)
-        # Taxable SS + RMD: ordinary income stacked on wages in the brackets, no FICA (as business profit).
-        extra_ordinary = biz_taxable + state.retirement_ordinary
+        # Taxable SS + RMD + rent: ordinary income stacked on wages in the brackets, no FICA (as business profit).
+        state.rental_taxable = self._taxable_rent(state, self._magi_for_irmaa(state, biz_net))
+        recapture = min(state.recapture, max(0.0, state.rental_taxable))
+        extra_ordinary = biz_taxable + state.retirement_ordinary + state.rental_taxable - recapture
         tax, aotc, tax_breakdown = self._tax_and_credits(
             state, year, hsa, deferrals, r529, inf_f, deductions,
             business_taxable_income=extra_ordinary)
@@ -1094,7 +1129,7 @@ class ProjectionEngine:
         # SE tax and the solo-401k are already netted inside biz_net, and the income
         # tax on business profit is folded into `tax` (see _tax_and_credits), so they
         # must NOT be subtracted again here — the old line double-counted both.
-        net_income = state.gross_income + biz_net + state.rmd - tax - hsa - k401 - partner_k401 - roth_contrib
+        net_income = state.gross_income + biz_net + state.rmd + state.rent_received - tax - hsa - k401 - partner_k401 - roth_contrib
 
         # --- Expenses ---
         housing_cost, home_equity, home_value, eoy_mortgage = self._housing(state, year, inf_f)
@@ -1137,13 +1172,13 @@ class ProjectionEngine:
         preferential_tax = self._tax.capital_gains_tax(
             preferential_income, tmp_inc, tmp_inv, p.strategies,
             num_children=state.num_children, inflation_factor=tax_f, deductions=deductions,
-            gross_income_override=state.gross_income + extra_ordinary, tax_year=self.first_year + year - 1)
+            gross_income_override=state.gross_income + extra_ordinary + recapture, tax_year=self.first_year + year - 1)
 
         # Net Investment Income Tax (3.8%): realized gains + dividends are net
         # investment income, taxed where MAGI clears the statutory threshold. Uses
         # the same MAGI the IRMAA calc builds (earned + business + realized gains),
         # plus this year's dividends.
-        nii  = max(0.0, state.realized_gains_ytd) + annual_dividend
+        nii  = max(0.0, state.realized_gains_ytd) + annual_dividend + max(0.0, state.rental_taxable)
         magi = self._magi_for_irmaa(state, biz_net) + annual_dividend
         niit = self._tax.net_investment_income_tax(magi, nii, state.filing_status)
 
@@ -1151,6 +1186,11 @@ class ProjectionEngine:
         # LTCG + qualified-dividend preferential-rate tax + NIIT. (Reported together
         # on the cap-gains line — all are investment taxes.)
         cap_gains_tax = preferential_tax + niit
+        if recapture:     # ordinary rates, but federal tax is capped
+            stacked = self._tax_and_credits(state, year, hsa, deferrals, r529, inf_f, deductions,
+                                            business_taxable_income=extra_ordinary + recapture)[2]
+            cap_gains_tax += (min(stacked.federal_income_tax - tax_breakdown.federal_income_tax, RECAPTURE_RATE * recapture)
+                              + stacked.state_income_tax - tax_breakdown.state_income_tax)
 
         # HSA pays qualified medical expenses tax-free, which the model previously
         # ignored (the HSA only ever grew, ballooning absurdly). We spend it in
@@ -1282,6 +1322,7 @@ class ProjectionEngine:
             roth_vested_basis=state.roth_vested_basis,
             annual_roth_contribution=roth_contrib,
             annual_business_income=biz_net,
+            annual_rental_income=state.rent_received,
             business_equity=biz_equity,
             car_purchase_cost=car_purchase,
             car_sale_proceeds=car_sale,
@@ -1372,7 +1413,7 @@ class ProjectionEngine:
         if partners > 0:
             state.partner_share = (partners - state.partner_rmd) / (state.retirement_balance - state.rmd)
         taxable_ss = _SS_TAXABLE_FRACTION * self._social_security_for_year(year, state.cumulative_inflation)
-        conv = min(self._roth_conversion(state, age, state.rmd + taxable_ss), max(0.0, state.retirement_balance - state.rmd))
+        conv = min(self._roth_conversion(state, age, state.rmd + taxable_ss + max(0.0, state.rental_profit)), max(0.0, state.retirement_balance - state.rmd))
         state.retirement_balance -= state.rmd + conv
         state.roth_ira_balance += conv
         state.roth_contribution_basis += conv
@@ -1382,7 +1423,7 @@ class ProjectionEngine:
 
     def _roth_conversion(self, state: EngineState, age: Optional[int], other_ordinary: float) -> float:
         """Conversion wanted from retirement until RMDs: 'pension' = rolled pension in equal slices;
-        'fill_bracket' = room to the top of roth_ladder_top_rate above wages, RMD and taxable SS."""
+        'fill_bracket' = room to the top of roth_ladder_top_rate above wages, RMD, taxable SS and rent."""
         s, rp = self._plan.strategies, self._plan.retirement
         in_window = rp is not None and age is not None and rp.retirement_age <= age < self._rmd_start_age()
         if not (s.use_roth_ladder and in_window):
@@ -1606,17 +1647,18 @@ class ProjectionEngine:
         return tmp_inc, tmp_inv
 
     def _itemized_deductions(self, state: EngineState, year: int, inf_f: float) -> DeductionInputs:
-        """Year's itemizable federal deductions: mortgage interest + property tax, on every home.
+        """Year's itemizable federal deductions: mortgage interest + property tax, on homes you don't rent out.
 
         Interest counts only on the first MORTGAGE_INTEREST_DEBT_LIMIT of total debt. The tax
         engine adds state income tax to property tax, caps the SALT sum, and takes
         max(standard, itemized).
         """
-        debt = sum(h.balance(year) + h.balance(year + 1) for h in state.homes) / 2
+        homes = [h for h in state.homes if h not in self._rented(state, year)]
+        debt = sum(h.balance(year) + h.balance(year + 1) for h in homes) / 2
         return DeductionInputs(
-            mortgage_interest=(sum(h.interest(year) for h in state.homes)
+            mortgage_interest=(sum(h.interest(year) for h in homes)
                                * min(1.0, MORTGAGE_INTEREST_DEBT_LIMIT / max(1.0, debt))),
-            property_tax=sum(h.price_today * h.terms.property_tax_rate for h in state.homes) * inf_f,
+            property_tax=sum(h.price_today * h.terms.property_tax_rate for h in homes) * inf_f,
         )
 
     def _tax_and_credits(
@@ -1749,6 +1791,7 @@ class ProjectionEngine:
             + max(0.0, taxable_withdrawal)
             + max(0.0, state.purchase_taxable_wd)   # 401k tapped for a lump-sum purchase
             + state.retirement_ordinary             # taxable Social Security + RMD
+            + state.rental_taxable
         )
 
     def _medicare(self, state: EngineState, year: int, magi: float,

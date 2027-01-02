@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 import math
 
+from fintracker.constants import DEPRECIATION_YEARS
 from fintracker.finance_math import monthly_amortized_payment
 from fintracker.models import Property
 
@@ -182,6 +183,7 @@ class OwnedHome:
     year_bought: int
     price_today: float     # purchase price in Year-1 prices: base for property tax and upkeep
     appreciation: float
+    depreciated: float = 0.0    # deducted so far while rented out
 
     def value(self, year: int) -> float:
         return self.terms.price * (1 + self.appreciation) ** (year - self.year_bought)
@@ -204,3 +206,15 @@ class OwnedHome:
         t, owed = self.terms, self.balance(year)
         pmi = owed * t.pmi_rate if t.requires_pmi and owed > 0.80 * t.price else 0.0
         return self.loan_payment(year) + pmi + t.annual_carrying_cost(self.price_today) * inflation_factor
+
+    def rent(self, inflation_factor: float) -> float:
+        """A year's rent after empty months and the manager's fee."""
+        t = self.terms
+        return t.monthly_rent_received * 12 * (1 - t.vacancy_rate) * (1 - t.management_fee_rate) * inflation_factor
+
+    def depreciate(self) -> float:
+        """Record and return a rented year's depreciation."""
+        building = self.terms.price * self.terms.building_share
+        amount = min(building / DEPRECIATION_YEARS, building - self.depreciated)
+        self.depreciated += amount
+        return amount

@@ -134,6 +134,10 @@ _PROPERTY_SPEC = [
     ("maintenance_rate", float, 0.01),
     ("pmi_rate", float, 0.005),
     ("monthly_hoa", float, 0),
+    ("monthly_rent_received", float, 0),
+    ("vacancy_rate", float, 0.10),
+    ("management_fee_rate", float, 0),
+    ("building_share", float, 0.80),
 ]
 
 _RESIDENCE_SPEC = [

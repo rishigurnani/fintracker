@@ -62,6 +62,9 @@ SS_WAGE_BASE = 192_300
 
 # --- Mortgage interest: deductible on this much home debt, single or joint. Permanent, not indexed. ---
 MORTGAGE_INTEREST_DEBT_LIMIT = 750_000
+# Rentals (not indexed): the building is deducted over 27.5 years, and that is taxed at up to 25% on sale.
+DEPRECIATION_YEARS, RECAPTURE_RATE = 27.5, 0.25
+RENTAL_LOSS_ALLOWANCE, RENTAL_LOSS_PHASEOUT = 25_000, (100_000, 150_000)   # offsets other income; phases out over MAGI
 
 # --- SALT deduction cap ---
 def salt_deduction_cap(tax_year: int) -> float:

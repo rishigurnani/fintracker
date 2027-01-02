@@ -43,6 +43,8 @@ properties:
     maintenance_rate: 0.01      # 1% of home value per year
     pmi_rate: 0.005             # only charged while LTV > 80%
     monthly_hoa: 0              # HOA or condo fee; an event can change it for the home you live in
+    # monthly_rent_received: 2000   # today's dollars, in years you own this home but live elsewhere. Defaults:
+    # vacancy_rate: 0.10, management_fee_rate: 0, building_share: 0.80 (the rest of the price is land)
 
 residence:
   live_in: Home                 # leave out if you rent

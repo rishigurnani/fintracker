@@ -152,6 +152,8 @@ timeline_events:
     new_child: true
 ```
 
+A property with `monthly_rent_received` earns rent in years you own it but live elsewhere, less `vacancy_rate` (10%) and `management_fee_rate` (0%). Only the profit is taxed, after the home's costs and depreciation (`building_share`, 80% of the price). Losses follow the $25,000 IRS allowance, and the rest carries forward. A rental you already own is treated as rented since you bought it.
+
 ### Employer 401k match
 
 Supports any match structure: simple, tiered, capped, cliff vesting, profit sharing.

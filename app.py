@@ -201,7 +201,7 @@ def _seed(key: str, default):
     return key
 
 
-_PERCENT = re.compile("rate|pct|yield|return|haircut|factor|multiplier")
+_PERCENT = re.compile("rate|share|pct|yield|return|haircut|factor|multiplier")
 
 
 def _label(name: str) -> str:
@@ -291,6 +291,7 @@ Don't subtract 401(k), HSA or health insurance.
 
 **Leave out (handled elsewhere):**
 - Employer 401(k) match, pension: Investments
+- Rent from a home you own: Housing
 - Dividends, investment growth, gains on sales: calculated
 - Social Security: Retirement
 - 401(k)/IRA withdrawals: calculated
@@ -298,7 +299,7 @@ Don't subtract 401(k), HSA or health insurance.
 - One-time money, such as an inheritance: add an event, after tax
 
 **Not supported:**
-- Rental income, alimony, annuity payments
+- Alimony, annuity payments
 - Savings account interest (cash earns 0%)
 
 **Uneven pay?** Use a cautious average. It repeats and grows every year.
@@ -352,7 +353,8 @@ def _housing_section(defaults) -> dict:
     st.sidebar.header("🏠 Housing")
     count = int(st.sidebar.number_input("Number of properties", min_value=0, key=_seed("w_n_properties", len(old))))
     st.sidebar.caption("Price is what you paid. For a home you'll buy later, leave Bought blank, enter today's "
-                       "price, and add an event that buys it.")
+                       "price, and add an event that buys it. Rent received counts while you live elsewhere. "
+                       "Vacancy is the share of the year it's empty. Building share is the price without the land.")
     homes = []
     for i in range(count):
         base = old[i] if i < len(old) else config._build(Property, {"name": f"Property {i + 1}"}, config._PROPERTY_SPEC)
@@ -1934,6 +1936,7 @@ def _tab_projections(plan, snapshots, projection_engine) -> None:
         "Gross Income": s.gross_income,
         "Net Income": s.net_income,
         "Housing Cost": s.annual_housing_cost,
+        "Rental Income": s.annual_rental_income,
         "Lifestyle Cost": s.annual_lifestyle_cost,
         "Car Operating": s.annual_car_operating_cost,
         "Breathing Room": s.annual_breathing_room,

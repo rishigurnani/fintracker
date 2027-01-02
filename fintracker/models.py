@@ -109,6 +109,10 @@ class Property:
     maintenance_rate: float = 0.01
     pmi_rate: float = 0.005
     monthly_hoa: float = 0.0
+    monthly_rent_received: float = 0.0   # today's dollars, when occupied, in years you live elsewhere
+    vacancy_rate: float = 0.10
+    management_fee_rate: float = 0.0     # share of the rent collected
+    building_share: float = 0.80         # of the price; the rest is land, which doesn't depreciate
 
     @property
     def down_payment_pct(self) -> float:

@@ -27,7 +27,7 @@ _COSTS = {"annual_pet_cost", "annual_disability_insurance_premium", "annual_life
           "monthly_cost", "insurance", "social_security_annual_benefit", "partner_social_security_annual_benefit", "annual_cost_per_child", "desired_annual_income", "car_price",
           "annual_insurance_per_car", "annual_maintenance_per_car", "annual_fuel_per_car",
           "annual_registration_per_car", "threshold", "partner_income", "primary_income",
-          "monthly_hoa", "one_time_income", "one_time_expense", "residual_value", "initial_investment", "annual_revenue"}
+          "monthly_hoa", "monthly_rent_received", "one_time_income", "one_time_expense", "residual_value", "initial_investment", "annual_revenue"}
 # What a past event no longer does: its cash is spent, and `income` holds today's pay.
 _PAY_CHANGES = dict(income_change=None, partner_income_change=None, stop_working=False, resume_working=False,
                     partner_stop_working=False, partner_resume_working=False)
