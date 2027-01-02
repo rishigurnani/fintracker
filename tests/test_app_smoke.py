@@ -43,6 +43,8 @@ def test_full_app_renders_without_config():
     at.session_state["loaded_plan"] = None  # simulate: no personal.yaml present
     at.run()
     assert not at.exception, _errors(at)
+    final_net_worth = next(m.value for m in at.markdown if ">Net Worth (" in m.value)
+    assert "in today's $" in final_net_worth
 
 
 @pytest.mark.parametrize("section", SECTIONS)

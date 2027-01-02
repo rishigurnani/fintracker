@@ -62,9 +62,10 @@ h1, h2, h3 { font-family: 'DM Serif Display', serif; }
     border-radius: 12px;
     padding: 1.25rem 1.5rem;
     color: #e0e0e0;
+    container-type: inline-size;   /* lets .value shrink with the card */
 }
 .metric-card .label { font-size: 0.75rem; color: #8892a4; text-transform: uppercase; letter-spacing: 0.08em; }
-.metric-card .value { font-family: 'DM Mono', monospace; font-size: 1.75rem; font-weight: 500; color: #e8f4f8; margin-top: 0.25rem; }
+.metric-card .value { font-family: 'DM Mono', monospace; font-size: min(1.75rem, 15cqi); font-weight: 500; color: #e8f4f8; margin-top: 0.25rem; }
 .metric-card .delta-pos { font-size: 0.8rem; color: #4ade80; margin-top: 0.15rem; }
 .metric-card .delta-neg { font-size: 0.8rem; color: #f87171; margin-top: 0.15rem; }
 
@@ -2495,6 +2496,7 @@ def render_dashboard(plan: FinancialPlan) -> None:
         final_nw = snapshots[-1].net_worth
         st.markdown(metric_card(
             f"Net Worth ({year_label(plan, snapshots[-1].year)})", fmt_dollar(final_nw),
+            delta=f"{fmt_dollar(snapshots[-1].to_todays_dollars(final_nw))} in today's $", positive=final_nw >= 0,
         ), unsafe_allow_html=True)
 
     st.markdown("")
