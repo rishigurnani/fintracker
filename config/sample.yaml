@@ -87,7 +87,8 @@ lifestyle:
 
 investments:
   current_liquid_cash: 100000
-  current_retirement_balance: 50000
+  current_retirement_balance: 50000           # your own 401k/IRA
+  current_partner_retirement_balance: 0       # your partner's
   current_brokerage_balance: 0
   one_time_upcoming_expenses: 0       # deducted from liquid cash on day 1
 
@@ -139,7 +140,7 @@ strategies:
 #      (projection year = retirement_age - your age this year).
 #   2. desired_annual_income is inflated from today's dollars to nominal
 #      retirement-year dollars at your annual_inflation_rate.
-#   3. estimated_social_security_annual offsets the income requirement.
+#   3. Social Security offsets the income requirement.
 #   4. The engine computes the lump sum needed to fund the remaining income for
 #      years_in_retirement years at expected_post_retirement_return, using the
 #      present-value-of-annuity formula.
@@ -158,9 +159,11 @@ retirement:
   # typically shift toward bonds as you approach and enter retirement.
   expected_post_retirement_return: 0.05
   # Social Security is AUTO-ESTIMATED (today's dollars) from your income,
-  # work_start_age, retirement_age, claim age, and the haircut below — you do NOT
-  # enter a dollar amount. It flows through the projection, Monte Carlo, and the
-  # Retirement Readiness gauge. Set only the two knobs:
+  # work_start_age, retirement_age, claim age, and the haircut below, unless you enter
+  # the actual yearly benefit (before deductions). It flows through the projection,
+  # Monte Carlo, and the Retirement Readiness gauge.
+  # social_security_annual_benefit: 30000
+  # partner_social_security_annual_benefit: 18000   # enter this if they aren't working now
   social_security_haircut: 1.0            # 1.0 = full scheduled benefit; ~0.75 = official pessimistic case
   # social_security_claim_age: 67         # when YOU claim (62–70); omit → retirement_age
   # Partner/spouse SS (uses the spouse income above; career span assumed to match

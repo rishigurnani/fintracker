@@ -5,9 +5,15 @@ Guards the shared primitive ``_social_security_income`` and the household
 roll-up ``ProjectionEngine._social_security_for_year`` that the gauge and the sim
 both call, so the two can never drift apart.
 """
-from fintracker.models import RetirementProfile
+import dataclasses
+from datetime import date
+
+import pytest
+
+from fintracker.models import RetirementProfile, TimelineEvent
 from fintracker.projections import ProjectionEngine, _social_security_income
-from tests.builders import make_plan
+from fintracker.timeline import resolve_plan
+from tests.builders import investments, make_plan
 
 
 def _retire_plan(*, ss=0.0, claim_age=None, partner_ss=0.0,
@@ -109,3 +115,28 @@ def test_sample_config_autocalcs_social_security():
     plan = load_plan(pathlib.Path(__file__).resolve().parent.parent / "config" / "sample.yaml")
     assert plan.retirement is not None
     assert plan.retirement.estimated_social_security_annual > 0
+
+
+# ── Actual benefits and the spousal top-up ───────────────────────────────────
+def _split(year=2, **kw):
+    plan = _retire_plan(ss=40_000, partner_ss=5_000)
+    plan = dataclasses.replace(plan, timeline_events=kw.pop("events", []), retirement=dataclasses.replace(plan.retirement, **kw))
+    return ProjectionEngine(plan)._ss_split_for_year(year, 1.0)
+
+
+def test_an_actual_benefit_replaces_the_estimate():
+    assert _split(partner_social_security_annual_benefit=30_000) == (40_000, 30_000)
+    assert _split(social_security_annual_benefit=0.0) == (0, 5_000)
+    assert _split(social_security_annual_benefit=10_000, social_security_haircut=0.75) == (7_500, 5_000)
+
+
+def test_top_up_needs_a_marriage():
+    wed = [TimelineEvent(3, "Wed", marriage=True)]
+    assert _split(2, events=wed) == (40_000, 5_000)
+    assert _split(3, events=wed)[1] > 5_000 and _split(3, events=wed)[0] == 40_000
+
+
+def test_an_actual_benefit_rises_from_the_year_it_was_entered():
+    plan = dataclasses.replace(_retire_plan(), costs_year=2026, investments=investments(annual_inflation_rate=0.03))
+    plan.retirement.partner_social_security_annual_benefit = 10_000.0
+    assert resolve_plan(plan, date(2028, 1, 1)).retirement.partner_social_security_annual_benefit == pytest.approx(10_000 * 1.03 ** 2)

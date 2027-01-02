@@ -91,7 +91,7 @@ deadlines:
 ```
 
 One-time keys: `car_1`, `car_2`, `kid_car_1`, `business_start`, `business_sale`, `wedding`, `pets`, `beneficiaries`, `homestead`, `retire`, `pension_rollover`, `medicare`, `social_security` (add `_partner` to the last two for your partner).
-Yearly keys: `401k`, `401k_partner`, `hsa`, `roth_ira`, `529`, `solo_401k`, `sep_ira`, `brokerage`, `wedding_fund`, `surplus`, `rmd`, `roth_conversion`.
+Yearly keys: `401k`, `401k_partner`, `hsa`, `roth_ira`, `529`, `solo_401k`, `sep_ira`, `brokerage`, `wedding_fund`, `surplus`, `rmd`, `rmd_partner`, `roth_conversion`.
 Timeline events carry their own `deadline`. For a to-do with no effect on your finances, add an event with only `year`, `description` and `deadline`.
 
 ---
@@ -250,8 +250,11 @@ retirement:
   desired_annual_income: 80000        # inflated yearly — today's dollars
   years_in_retirement: 30
   expected_post_retirement_return: 0.05
-  estimated_social_security_annual: 24000   # inflated yearly
+  social_security_annual_benefit: 24000          # yearly, before deductions; leave out to estimate it from pay
+  partner_social_security_annual_benefit: 18000  # same, for your partner
 ```
+
+A married person whose own benefit is small is topped up to as much as half of their spouse's, once both have claimed. Required 401(k)/IRA withdrawals start at 73, or 75 if born in 1960 or later. Put your own accounts in `investments.current_retirement_balance` and your partner's in `current_partner_retirement_balance`, so each follows its owner's age. Survivor benefits aren't modeled.
 
 The engine uses the **growing annuity formula** — spending inflates throughout retirement, not a flat annuity. Projected balance at retirement includes all accounts: 401k/IRA + HSA + brokerage + cash.
 

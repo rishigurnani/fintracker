@@ -570,12 +570,17 @@ def _investments_section(defaults) -> InvestmentProfile:
         value=_wd(d_inv, "current_liquid_cash", 100_000, int), step=5_000,
     )
     retirement_bal = st.sidebar.number_input(
-        "Current Retirement Balance  (current)", min_value=0, max_value=10_000_000,
+        "Your Retirement Balance  (current)", min_value=0, max_value=10_000_000,
         value=_wd(d_inv, "current_retirement_balance", 0, int), step=5_000,
-        help="Pre-tax retirement accounts, you and partner combined: traditional 401k/403b, "
+        help="Your own pre-tax retirement accounts: traditional 401k/403b, "
              "traditional/rollover IRA, and vested employer match. Taxed as income on withdrawal. "
              "Excludes Roth IRA, brokerage, pension, and cash (entered separately), plus HSA and "
              "529 (under More settings).",
+    )
+    partner_retirement_bal = st.sidebar.number_input(
+        "Partner Retirement Balance  (current)", min_value=0, max_value=10_000_000,
+        value=_wd(d_inv, "current_partner_retirement_balance", 0, int), step=5_000,
+        help="Your partner's own accounts of the same kinds. Their required withdrawals follow their age.",
     )
     brokerage_bal = st.sidebar.number_input(
         "Current Brokerage / Taxable Balance  (current)", min_value=0, max_value=10_000_000,
@@ -617,6 +622,7 @@ def _investments_section(defaults) -> InvestmentProfile:
         annual_roth_ira_contribution=roth_annual,   # edited under Strategies
         current_liquid_cash=float(liquid_cash),
         current_retirement_balance=float(retirement_bal),
+        current_partner_retirement_balance=float(partner_retirement_bal),
         current_brokerage_balance=float(brokerage_bal),
         one_time_upcoming_expenses=float(one_time),
         annual_401k_contribution=float(k401),
@@ -676,7 +682,7 @@ def _roth_ladder_inputs(d_str) -> dict:
     mode, names = _wd(d_str, "roth_ladder_mode", "fill_bracket"), list(_ROTH_LADDERS)
     cur = next((k for k, v in _ROTH_LADDERS.items() if v == (mode if _wd(d_str, "use_roth_ladder", False) else None)), "Off")
     pick = st.sidebar.selectbox("Roth Conversion Ladder", names, index=names.index(cur),
-                                help="Converts 401k/IRA (incl. rolled pension) to Roth from retirement until RMDs at 75.")
+                                help="Converts 401k/IRA (incl. rolled pension) to Roth from retirement until required withdrawals start (73 or 75).")
     rate = _wd(d_str, "roth_ladder_top_rate", 0.24)
     if _ROTH_LADDERS[pick] == "fill_bracket":  # shown only when it applies
         rate = st.sidebar.number_input("Ladder: fill up to federal bracket (%)", 10, 37, round(rate * 100), 1) / 100

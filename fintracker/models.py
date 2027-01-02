@@ -388,7 +388,9 @@ class InvestmentProfile:
 
     # Current balances
     current_liquid_cash: float = 0.0
+    # Pre-tax 401k/IRA, one per person: spent as one pot, but each has its own required withdrawals.
     current_retirement_balance: float = 0.0
+    current_partner_retirement_balance: float = 0.0
     current_brokerage_balance: float = 0.0
     one_time_upcoming_expenses: float = 0.0   # deducted from liquid cash on day 1
 
@@ -536,9 +538,11 @@ class RetirementProfile:
     desired_annual_income: float = 80_000     # today's dollars
     years_in_retirement: int = 30
     expected_post_retirement_return: float = 0.05
-    # Social Security. The dollar benefits are AUTO-ESTIMATED at config load from
-    # income + career + claim age + haircut (see config._auto_estimate_ss); the
-    # YAML sets only the claim age(s) and the haircut, never a dollar amount.
+    # Social Security: each person's actual yearly benefit before deductions, if known.
+    # Blank = AUTO-ESTIMATED at config load from income + career + claim age (see
+    # config._auto_estimate_ss). The haircut applies either way.
+    social_security_annual_benefit: Optional[float] = None            # today's $, at your claim age
+    partner_social_security_annual_benefit: Optional[float] = None
     estimated_social_security_annual: float = 0.0        # today's $ (auto-filled)
     partner_social_security_annual: float = 0.0          # today's $ (auto-filled)
     social_security_claim_age: Optional[int] = None      # None → retirement_age

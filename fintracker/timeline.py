@@ -24,7 +24,7 @@ _HEALTH_COSTS = {"annual_medical_oop", "medical_per_child_annual", "annual_healt
                  "annual_self_ltc_cost", "annual_medicare_premium"}
 _COSTS = {"annual_pet_cost", "annual_disability_insurance_premium", "annual_life_insurance_premium",
           "annual_vacation", "monthly_other_recurring", "annual_parent_care_cost", "monthly_childcare",
-          "monthly_cost", "insurance", "annual_cost_per_child", "desired_annual_income", "car_price",
+          "monthly_cost", "insurance", "social_security_annual_benefit", "partner_social_security_annual_benefit", "annual_cost_per_child", "desired_annual_income", "car_price",
           "annual_insurance_per_car", "annual_maintenance_per_car", "annual_fuel_per_car",
           "annual_registration_per_car", "threshold", "partner_income", "primary_income",
           "monthly_hoa", "one_time_income", "one_time_expense", "residual_value", "initial_investment", "annual_revenue"}
@@ -38,7 +38,7 @@ _EVENT_GROWTH = {
 _STALE_AFTER_DAYS = 92   # about 3 months
 _STALE_NOTICE = """Balances are from {}, more than 3 months ago. Update these in your YAML file, then reload it:
 - `income`: `gross_annual_income`, `spouse_gross_annual_income`
-- `investments`: `current_liquid_cash`, `current_retirement_balance`, `current_brokerage_balance`, `current_roth_ira_balance`, `current_hsa_balance`, `current_529_balance`, `current_pension_balance`
+- `investments`: `current_liquid_cash`, `current_retirement_balance`, `current_partner_retirement_balance`, `current_brokerage_balance`, `current_roth_ira_balance`, `current_hsa_balance`, `current_529_balance`, `current_pension_balance`
 - `business`: `annual_revenue`, once the business is running
 - `balances_as_of`: set to today's date"""
 

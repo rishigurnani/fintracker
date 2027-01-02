@@ -3,7 +3,7 @@ import pytest
 
 from fintracker.constants import SS_WAGE_BASE
 from fintracker.social_security import (
-    estimate_aime, claim_factor, estimate_annual_benefit,
+    estimate_aime, claim_factor, estimate_annual_benefit, spousal_top_up,
     FULL_RETIREMENT_AGE, CREDITS_TO_QUALIFY,
 )
 
@@ -54,3 +54,19 @@ def test_high_earner_at_fra_is_near_the_real_max():
     # maximum benefit (~$4.3k/mo for this wage-base year) — a sanity anchor.
     got = estimate_annual_benefit(SS_WAGE_BASE, years_worked=35, claim_age=67)
     assert 50_000 < got < 56_000
+
+
+@pytest.mark.parametrize("own, own_claim, own_age, other_claim, other_age, added", [
+    (0, 67, 67, 67, 67, 20_000),             # never worked: half of the spouse's 40,000
+    (15_000, 67, 74, 67, 67, 5_000),         # topped up once the younger spouse claims
+    (15_000, 67, 73, 67, 66, 0),             # ...and not before
+    (25_000, 67, 70, 67, 70, 0),             # already above half
+    (0, 62, 62, 67, 70, 13_000),             # 5 years early: 65% of the top-up
+    (0, 62, 70, 67, 67, 20_000),             # claimed early, but the top-up started at full retirement age
+])
+def test_spousal_top_up(own, own_claim, own_age, other_claim, other_age, added):
+    assert spousal_top_up(own, own_claim, own_age, 40_000, other_claim, other_age) == pytest.approx(added)
+
+
+def test_top_up_ignores_the_spouses_delayed_credits():
+    assert spousal_top_up(0, 67, 70, 40_000 * 1.24, 70, 70) == pytest.approx(20_000)

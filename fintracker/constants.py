@@ -86,10 +86,10 @@ NIIT_RATE = 0.038
 NIIT_THRESHOLD_SINGLE = 200_000
 NIIT_THRESHOLD_MFJ = 250_000
 
-# --- Required minimum distributions (SECURE 2.0: age 75 for those born 1960+) ---
-# IRS Uniform Lifetime Table divisors for ages 75..120 (120+ uses the last).
-RMD_START_AGE = 75
-RMD_DIVISORS = (24.6, 23.7, 22.9, 22.0, 21.1, 20.2, 19.4, 18.5, 17.7, 16.8, 16.0, 15.2, 14.4, 13.7, 12.9, 12.2,
+# --- Required minimum distributions (SECURE 2.0: from 73, or 75 if born 1960+) ---
+# IRS Uniform Lifetime Table divisors for ages 73..120 (120+ uses the last).
+RMD_TABLE_AGE = 73
+RMD_DIVISORS = (26.5, 25.5, 24.6, 23.7, 22.9, 22.0, 21.1, 20.2, 19.4, 18.5, 17.7, 16.8, 16.0, 15.2, 14.4, 13.7, 12.9, 12.2,
                 11.5, 10.8, 10.1, 9.5, 8.9, 8.4, 7.8, 7.3, 6.8, 6.4, 6.0, 5.6, 5.2, 4.9, 4.6, 4.3, 4.1, 3.9,
                 3.7, 3.5, 3.4, 3.3, 3.1, 3.0, 2.9, 2.8, 2.7, 2.5, 2.3, 2.0)
 

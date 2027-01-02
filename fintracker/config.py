@@ -51,15 +51,6 @@ def _opt(cast):
     return lambda v: None if v is None else cast(v)
 
 
-def _opt_falsy(cast):
-    """Optional cast treating falsy input (0/None/'') as ``None``.
-
-    Matches the historical ``float(d[k]) if d.get(k) else None`` idiom used for
-    optional home-purchase amounts.
-    """
-    return lambda v: cast(v) if v else None
-
-
 def _date(v):
     """Optional date; YAML yields a ``date`` for a bare value and a str for a quoted one."""
     return None if v is None else date.fromisoformat(str(v))
@@ -180,6 +171,7 @@ _LIFESTYLE_SPEC = [
 _INVESTMENTS_SPEC = [
     ("current_liquid_cash", float, 50_000),
     ("current_retirement_balance", float, 0),
+    ("current_partner_retirement_balance", float, 0),
     ("current_brokerage_balance", float, 0),
     ("one_time_upcoming_expenses", float, 0),
     ("annual_401k_contribution", float, 23_000),
@@ -229,7 +221,9 @@ _RETIREMENT_SPEC = [
     ("expected_post_retirement_return", float, 0.05),
     # NB: estimated_social_security_annual / partner_social_security_annual are NOT
     # here — they're auto-estimated in _dict_to_plan from income + career + the
-    # fields below, so the YAML never carries a hand-entered dollar amount.
+    # fields below, and used only where the *_annual_benefit is blank.
+    ("social_security_annual_benefit", _opt(float), None),
+    ("partner_social_security_annual_benefit", _opt(float), None),
     ("social_security_claim_age", _opt(int), None),
     ("partner_social_security_claim_age", _opt(int), None),
     ("social_security_haircut", float, 1.0),

@@ -219,9 +219,10 @@ def _yearly(y: _Year) -> Iterator[Decision]:
     if surplus > 0 and inv.auto_invest_surplus:
         yield Decision("yearly", "surplus", f"Invest {_about(surplus)} of leftover cash in your brokerage", "Estimate")
 
-    if state.rmd:
-        yield Decision("yearly", "rmd", f"Take your required 401(k)/IRA withdrawal of {_about(state.rmd)}", "Estimate",
-                       y.by_dec_31("The IRS charges a penalty on any part you don't take."))
+    for suffix, whose, rmd in (("", "your", state.rmd - state.partner_rmd), ("_partner", "your partner’s", state.partner_rmd)):
+        if rmd > 0:
+            yield Decision("yearly", "rmd" + suffix, f"Take {whose} required 401(k)/IRA withdrawal of {_about(rmd)}", "Estimate",
+                           y.by_dec_31("The IRS charges a penalty on any part you don't take."))
     if state.roth_conversion:
         yield Decision("yearly", "roth_conversion", f"Convert {_about(state.roth_conversion)} from your 401(k)/IRA to Roth",
                        "Estimate", y.by_dec_31("A conversion counts in the year you make it."))

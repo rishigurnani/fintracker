@@ -51,6 +51,20 @@ def claim_factor(claim_age: float, fra: float = FULL_RETIREMENT_AGE) -> float:
     return 1.0 - (min(early, 36) * (5.0 / 9.0) + max(early - 36, 0) * (5.0 / 12.0)) / 100.0
 
 
+def spousal_top_up(own: float, own_claim: int, own_age: int, other: float, other_claim: int, other_age: int) -> float:
+    """What a spouse adds to your ``own`` benefit: up to half of their full-retirement-age amount.
+
+    Starts once both have claimed, and is permanently smaller if that is before your
+    full retirement age: −25/36%/mo for the first 36 months, −5/12%/mo beyond.
+    """
+    if own_age < own_claim or other_age < other_claim:
+        return 0.0
+    shortfall = other / claim_factor(other_claim) / 2 - max(own, own / claim_factor(own_claim))
+    start_age = max(own_claim, own_age - (other_age - other_claim), 62)
+    early = max(0, FULL_RETIREMENT_AGE - start_age) * 12
+    return max(0.0, shortfall) * (1 - (min(early, 36) * (25.0 / 36.0) + max(early - 36, 0) * (5.0 / 12.0)) / 100.0)
+
+
 def estimate_annual_benefit(
     annual_earnings: float, *, years_worked: float = _MAX_YEARS,
     claim_age: float = FULL_RETIREMENT_AGE, credits: int = CREDITS_TO_QUALIFY,

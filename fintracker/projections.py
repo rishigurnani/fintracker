@@ -34,7 +34,7 @@ from fintracker.constants import (
     ROTH_PHASEOUT_SINGLE, ROTH_PHASEOUT_MFJ, SS_WAGE_BASE,
     HOME_SALE_EXCLUSION_SINGLE, HOME_SALE_EXCLUSION_MFJ, MORTGAGE_INTEREST_DEBT_LIMIT,
     EXCESS_BUSINESS_LOSS_LIMIT_SINGLE, EXCESS_BUSINESS_LOSS_LIMIT_MFJ,
-    RMD_START_AGE, RMD_DIVISORS, TAX_YEAR, dollars_401k, irmaa_annual_surcharge, limit_401k, tax_index,
+    RMD_DIVISORS, RMD_TABLE_AGE, TAX_YEAR, dollars_401k, irmaa_annual_surcharge, limit_401k, tax_index,
 )
 from fintracker.finance_math import linear_phaseout, monthly_amortized_payment
 from fintracker.models import (
@@ -44,6 +44,7 @@ from fintracker.models import (
 )
 from fintracker.tax_engine import TaxEngine, TaxResult, DeductionInputs, ordinary_bracket_top
 from fintracker.mortgage import OwnedHome
+from fintracker.social_security import spousal_top_up
 # The Monte Carlo sampling/aggregation harness and the failsafe subsystem live in
 # their own modules; the engine keeps thin delegators to them. MonteCarloResult is
 # re-exported here so existing importers of fintracker.projections keep working.
@@ -324,6 +325,8 @@ class EngineState:
     # This year's required minimum distribution, and the ordinary income it, any Roth
     # conversion and taxable Social Security stack into brackets/MAGI (_retirement_distributions).
     rmd: float = 0.0
+    partner_rmd: float = 0.0        # the part of rmd from your partner's accounts
+    partner_share: float = 0.0      # your partner's fraction of retirement_balance
     roth_conversion: float = 0.0
     retirement_ordinary: float = 0.0
     # Bracket-based tax rate on the next 401k/IRA dollars (None until first computed).
@@ -810,7 +813,8 @@ class ProjectionEngine:
             homes=[],
             live_in=p.residence.live_in,
             monthly_rent=p.residence.monthly_rent,
-            retirement_balance=inv.current_retirement_balance,
+            retirement_balance=(both := inv.current_retirement_balance + inv.current_partner_retirement_balance),
+            partner_share=inv.current_partner_retirement_balance / both if both else 0.0,
             brokerage_balance=initial_brokerage,
             # Starting brokerage is treated as all cost basis (no embedded gains);
             # gains accrue from projected market appreciation going forward.
@@ -962,6 +966,8 @@ class ProjectionEngine:
             return
         # Cash balance pension: lump-sum rollover into the 401k/IRA, from which it
         # is drawn down and taxed like any other pre-tax balance.
+        if state.pension_balance:
+            state.partner_share *= state.retirement_balance / (state.retirement_balance + state.pension_balance)
         state.retirement_balance += state.pension_balance
         state.pension_rolled, state.pension_balance = state.pension_balance, 0.0
         if state.is_working:
@@ -1317,35 +1323,54 @@ class ProjectionEngine:
         return sum(age is not None and age >= self._plan.retirement.medicare_start_age for age in ages)
 
     def _ss_split_for_year(self, year: int, inflation_factor: float) -> tuple[float, float]:
-        """``(primary, partner)`` nominal pre-tax Social Security for ``year``.
+        """``(primary, partner)`` nominal pre-tax Social Security for ``year``, with any spousal top-up.
 
         Each person is gated by their own age and claim age (the partner's age
         defaults to the primary's when ``partner_current_age`` is unset), then
-        grown by the shared :func:`_social_security_income`. The dollar
-        benefits are auto-estimated at config load (see ``config._auto_estimate_ss``).
+        grown by the shared :func:`_social_security_income`. A benefit left blank
+        is the one estimated at config load (see ``config._auto_estimate_ss``).
         """
         rp = self._plan.retirement
         if rp is None:
             return 0.0, 0.0
-        primary = _social_security_income(
-            rp.estimated_social_security_annual, self._age_in_year(year),
-            rp.social_security_claim_age or rp.retirement_age, inflation_factor)
-        partner = _social_security_income(
-            rp.partner_social_security_annual, self._age_in_year(year, partner=True),
-            rp.partner_social_security_claim_age or rp.retirement_age, inflation_factor)
-        return primary, partner
+        you, partner = (
+            (estimate if actual is None else actual * rp.social_security_haircut,
+             claim or rp.retirement_age, self._age_in_year(year, is_partner))
+            for is_partner, actual, estimate, claim in (
+                (False, rp.social_security_annual_benefit, rp.estimated_social_security_annual, rp.social_security_claim_age),
+                (True, rp.partner_social_security_annual_benefit, rp.partner_social_security_annual,
+                 rp.partner_social_security_claim_age)))
+        married = self._plan.income.filing_status == FilingStatus.MARRIED_FILING_JOINTLY or any(
+            e.marriage and e.year <= year for e in self._plan.timeline_events)
+        return tuple(
+            _social_security_income(own[0] + (spousal_top_up(*own, *other) if married else 0.0), own[2], own[1], inflation_factor)
+            for own, other in ((you, partner), (partner, you)))
 
     def _social_security_for_year(self, year: int, inflation_factor: float) -> float:
         """Household (primary + partner) SS — shared by the sim and the readiness gauge."""
         primary, partner = self._ss_split_for_year(year, inflation_factor)
         return primary + partner
 
+    def _rmd_start_age(self, partner: bool = False) -> int:
+        """73, or 75 if born in 1960 or later."""
+        return 73 if self.first_year - (self._age_in_year(1, partner) or 0) < 1960 else 75
+
+    def _required_withdrawal(self, balance: float, year: int, partner: bool = False) -> float:
+        """One person's RMD: their prior year-end 401k/IRA / IRS Uniform Lifetime divisor."""
+        age = self._age_in_year(year, partner)
+        if age is None or age < self._rmd_start_age(partner):
+            return 0.0
+        return max(0.0, balance) / RMD_DIVISORS[min(age - RMD_TABLE_AGE, len(RMD_DIVISORS) - 1)]
+
     def _retirement_distributions(self, state: EngineState, year: int) -> None:
-        """RMD (prior year-end 401k/IRA / IRS Uniform Lifetime divisor; spendable) and Roth-ladder
-        conversion (taxed, not spendable); with taxable SS they set retirement_ordinary."""
+        """Each person's RMD (spendable) and Roth-ladder conversion (taxed, not spendable);
+        with taxable SS they set retirement_ordinary."""
         age = self._age_in_year(year)
-        idx = None if age is None or age < RMD_START_AGE else min(age - RMD_START_AGE, len(RMD_DIVISORS) - 1)
-        state.rmd = max(0.0, state.retirement_balance) / RMD_DIVISORS[idx] if idx is not None else 0.0
+        partners = state.retirement_balance * state.partner_share
+        state.partner_rmd = self._required_withdrawal(partners, year, partner=True)
+        state.rmd = self._required_withdrawal(state.retirement_balance - partners, year) + state.partner_rmd
+        if partners > 0:
+            state.partner_share = (partners - state.partner_rmd) / (state.retirement_balance - state.rmd)
         taxable_ss = _SS_TAXABLE_FRACTION * self._social_security_for_year(year, state.cumulative_inflation)
         conv = min(self._roth_conversion(state, age, state.rmd + taxable_ss), max(0.0, state.retirement_balance - state.rmd))
         state.retirement_balance -= state.rmd + conv
@@ -1359,7 +1384,7 @@ class ProjectionEngine:
         """Conversion wanted from retirement until RMDs: 'pension' = rolled pension in equal slices;
         'fill_bracket' = room to the top of roth_ladder_top_rate above wages, RMD and taxable SS."""
         s, rp = self._plan.strategies, self._plan.retirement
-        in_window = rp is not None and age is not None and rp.retirement_age <= age < RMD_START_AGE
+        in_window = rp is not None and age is not None and rp.retirement_age <= age < self._rmd_start_age()
         if not (s.use_roth_ladder and in_window):
             return 0.0
         if s.roth_ladder_mode == "pension":
@@ -1490,7 +1515,7 @@ class ProjectionEngine:
         already-taxed brokerage first and lets the 401k keep deferring.
         """
         inv = self._plan.investments
-        if inv.current_retirement_balance >= inv.current_brokerage_balance:
+        if inv.current_retirement_balance + inv.current_partner_retirement_balance >= inv.current_brokerage_balance:
             return list(_ORDER_BRACKET_FILL)
         return list(_ORDER_CONVENTIONAL)
 
@@ -2146,6 +2171,9 @@ class ProjectionEngine:
         dep_f  = _deposit_growth_factor(mkt, period)
 
         ret_bal  = state.retirement_balance * (1 + mkt) + (k401 + partner_k401) * dep_f
+        if ret_bal > 0:
+            partners = state.retirement_balance * state.partner_share * (1 + mkt) + partner_k401 * dep_f
+            state.partner_share = partners / ret_bal    # later withdrawals come from both in proportion
         # HSA grows, takes this year's contribution, then pays qualified medical
         # (capped at balance by the caller, so this stays >= 0).
         hsa_bal  = state.hsa_balance * (1 + mkt) + hsa * dep_f - hsa_medical_paid
