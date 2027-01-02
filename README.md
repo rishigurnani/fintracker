@@ -423,8 +423,8 @@ All fields are optional unless noted. Multiple events can fire in the same year.
 | `resume_working` | bool | Primary resumes; pair with `income_change` for new salary |
 | `partner_stop_working` | bool | Partner income → 0 |
 | `partner_resume_working` | bool | Partner resumes; pair with `partner_income_change` |
-| `start_parent_care` | bool | Activates `annual_parent_care_cost` from lifestyle |
-| `stop_parent_care` | bool | Deactivates parent care cost |
+| `start_parent_care` | bool | Starts charging `annual_parent_care_cost`, which costs nothing before this. Any event can change the amount |
+| `stop_parent_care` | bool | Ends parent care; without it, care runs to the end of the plan |
 | `buy` | str | Name of a property to buy. Pays its down payment and closing costs |
 | `sell` | str | Name of a property to sell. Its equity (minus seller closing costs) goes into brokerage |
 | `move_to` | str | Name of the property you move into, or `rent` |

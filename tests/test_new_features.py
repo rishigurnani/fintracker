@@ -712,7 +712,8 @@ class TestCollegeCosts:
 
 class TestParentCareCosts:
 
-    def _parent_plan(self, care_cost, events=None, start_active=True):
+    def _parent_plan(self, care_cost, events=None, start=1):
+        begin = [TimelineEvent(year=start, description="Care starts", start_parent_care=True)] if start else []
         return FinancialPlan(
             income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
             residence=Residence(monthly_rent=0),
@@ -723,10 +724,11 @@ class TestParentCareCosts:
             ),
             investments=InvestmentProfile(
                 current_liquid_cash=500_000, annual_market_return=0.0,
-                annual_inflation_rate=0.0, annual_salary_growth_rate=0.0,
+                annual_inflation_rate=0.0, annual_healthcare_inflation_rate=0.0,
+                annual_salary_growth_rate=0.0,
             ),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
-            timeline_events=events or [],
+            timeline_events=begin + (events or []),
             projection_years=8,
         )
 
@@ -742,51 +744,20 @@ class TestParentCareCosts:
         for s in snaps:
             assert s.annual_parent_care_cost == 0.0
 
-    def test_start_parent_care_via_event(self):
-        """Parent care starts via timeline event."""
-        plan = FinancialPlan(
-            income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            residence=Residence(monthly_rent=0),
-            lifestyle=LifestyleProfile(
-                annual_vacation=0, monthly_other_recurring=0,
-                annual_medical_oop=0, medical_auto_scale=False,
-                annual_parent_care_cost=15_000,  # amount set; activation via event
-            ),
-            investments=InvestmentProfile(
-                current_liquid_cash=500_000, annual_market_return=0.0,
-                annual_inflation_rate=0.0, annual_salary_growth_rate=0.0,
-            ),
-            strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
-            timeline_events=[
-                TimelineEvent(year=3, description="Parent needs care", start_parent_care=True),
-            ],
-            projection_years=6,
-        )
-        # parent_care_active initialises to True if annual_parent_care_cost > 0
-        # To use start/stop events properly, set cost=0 initially:
-        plan2 = FinancialPlan(
-            income=IncomeProfile(120_000, FilingStatus.SINGLE, State.TEXAS),
-            residence=Residence(monthly_rent=0),
-            lifestyle=LifestyleProfile(
-                annual_vacation=0, monthly_other_recurring=0,
-                annual_medical_oop=0, medical_auto_scale=False,
-                annual_parent_care_cost=15_000,  # amount defined
-            ),
-            investments=InvestmentProfile(
-                current_liquid_cash=500_000, annual_market_return=0.0,
-                annual_inflation_rate=0.0, annual_salary_growth_rate=0.0,
-            ),
-            strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
-            timeline_events=[
-                TimelineEvent(year=1, description="No care yet", stop_parent_care=True),  # disable at start
-                TimelineEvent(year=3, description="Care starts", start_parent_care=True),
-            ],
-            projection_years=6,
-        )
-        snaps = ProjectionEngine(plan2).run_deterministic()
-        assert snaps[0].annual_parent_care_cost == 0.0    # stopped in yr1
-        assert snaps[1].annual_parent_care_cost == 0.0    # still off
-        assert snaps[2].annual_parent_care_cost == pytest.approx(15_000 * (1.0), abs=1)  # started yr3
+    def test_parent_care_costs_nothing_until_a_start_event(self):
+        never = ProjectionEngine(self._parent_plan(15_000, start=None)).run_deterministic()
+        from_3 = ProjectionEngine(self._parent_plan(15_000, start=3)).run_deterministic()
+        assert [s.annual_parent_care_cost for s in never] == [0] * 8
+        assert [s.annual_parent_care_cost for s in from_3] == [0, 0] + [15_000] * 6
+
+    def test_an_event_can_change_the_parent_care_amount(self):
+        from fintracker.config import _plan_to_dict, _dict_to_plan
+        plan = self._parent_plan(15_000, start=2, events=[
+            TimelineEvent(year=4, description="Second parent", amounts={"annual_parent_care_cost": 40_000.0}),
+            TimelineEvent(year=6, description="Ends", stop_parent_care=True)])
+        plan = _dict_to_plan(_plan_to_dict(plan))      # survives save and load
+        assert [s.annual_parent_care_cost for s in ProjectionEngine(plan).run_deterministic()] == [
+            0, 15_000, 15_000, 40_000, 40_000, 0, 0, 0]
 
     def test_stop_parent_care_via_event(self):
         plan = self._parent_plan(12_000, events=[
@@ -807,7 +778,7 @@ class TestParentCareCosts:
         diff = s_none.annual_breathing_room - s_with.annual_breathing_room
         assert diff == pytest.approx(12_000, abs=1)
 
-    def test_parent_care_inflates_with_inflation(self):
+    def test_parent_care_inflates_with_healthcare_inflation(self):
         plan = FinancialPlan(
             income=IncomeProfile(200_000, FilingStatus.SINGLE, State.TEXAS),
             residence=Residence(monthly_rent=0),
@@ -818,9 +789,10 @@ class TestParentCareCosts:
             ),
             investments=InvestmentProfile(
                 current_liquid_cash=500_000, annual_market_return=0.0,
-                annual_inflation_rate=0.04, annual_salary_growth_rate=0.0,
+                annual_inflation_rate=0.02, annual_healthcare_inflation_rate=0.04, annual_salary_growth_rate=0.0,
             ),
             strategies=StrategyToggles(maximize_hsa=False, maximize_401k=False),
+            timeline_events=[TimelineEvent(year=1, description="Care starts", start_parent_care=True)],
             projection_years=5,
         )
         snaps = ProjectionEngine(plan).run_deterministic()

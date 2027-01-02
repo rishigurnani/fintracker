@@ -83,8 +83,8 @@ lifestyle:
   annual_vacation: 5000
   monthly_other_recurring: 500
   # Parent care: annual cost of supporting aging parents (in-home care,
-  # assisted living contribution, etc.). Inflates with inflation.
-  # Activate/deactivate via start_parent_care / stop_parent_care timeline events.
+  # assisted living contribution, etc.). Rises with healthcare inflation. Charged only
+  # between start_parent_care and stop_parent_care events; an event can also change it.
   annual_parent_care_cost: 0
 
 investments:

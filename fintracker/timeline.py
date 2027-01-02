@@ -21,9 +21,9 @@ _YEAR_FIELDS = {"projection_years", "year", "child_birth_year_override", "start_
                 "sale_year", "vesting_years", "next_purchase_years"}
 # Every plan field in today's dollars, by the rate that raises it. Add new ones here.
 _HEALTH_COSTS = {"annual_medical_oop", "medical_per_child_annual", "annual_health_insurance_premium",
-                 "annual_self_ltc_cost", "annual_medicare_premium"}
+                 "annual_self_ltc_cost", "annual_medicare_premium", "annual_parent_care_cost"}
 _COSTS = {"annual_pet_cost", "annual_disability_insurance_premium", "annual_life_insurance_premium",
-          "annual_vacation", "monthly_other_recurring", "annual_parent_care_cost", "monthly_childcare",
+          "annual_vacation", "monthly_other_recurring", "monthly_childcare",
           "monthly_cost", "insurance", "social_security_annual_benefit", "partner_social_security_annual_benefit", "annual_cost_per_child", "desired_annual_income", "car_price",
           "annual_insurance_per_car", "annual_maintenance_per_car", "annual_fuel_per_car",
           "annual_registration_per_car", "threshold", "partner_income", "primary_income",

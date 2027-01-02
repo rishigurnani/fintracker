@@ -211,6 +211,10 @@ def _label(name: str) -> str:
     return text[0].upper() + text[1:] + (" (%)" if _PERCENT.search(name) else "")
 
 
+_FIELD_HELP = {"annual_parent_care_cost": "Charged only from a **Start parent care** event (add one in Events) to a **Stop parent "
+                                          "care** event, or to the end of the plan. Rises with healthcare inflation."}
+
+
 def _spec_input(key: str, value, name: str, cast, default, *_):
     """One input for a config-spec field. Optional fields (default None) can be left blank."""
     label = _label(name)
@@ -229,7 +233,7 @@ def _spec_input(key: str, value, name: str, cast, default, *_):
     if "annual_401k" in name:
         label, blank = f"{label}  (up to 1 = share of pay: 0.06 is 6%)", {**blank, "format": "%.2f"}
     return st.number_input(label, min_value=0.0, step=1.0 if "month" in name else 100.0, **{"format": "%.0f", **blank},
-                           key=_seed(key, value))
+                           key=_seed(key, value), help=_FIELD_HELP.get(name))
 
 
 def _spec_inputs(base, spec, skip=(), slot="") -> dict:
@@ -965,7 +969,7 @@ def _event_inputs(i, ev_def, plan) -> TimelineEvent:
 
     ev_start_care = st.checkbox(
         "Start parent care", value=_wd(ev_def, "start_parent_care", False), key=f"ev_startcare_{i}",
-        help="Activates annual_parent_care_cost from Lifestyle settings.",
+        help="Turns on the annual parent care cost from Lifestyle, under More settings.",
     )
     ev_stop_care = st.checkbox("Stop parent care", value=_wd(ev_def, "stop_parent_care", False), key=f"ev_stopcare_{i}")
     ev_birth_yr_override = st.number_input(
@@ -2376,11 +2380,11 @@ def _sensitivity_row(plan, r) -> dict:
     def shown(value):
         if r["name"] == "year":
             return year_label(plan, value)
-        return f"{value * scale:,.6g}" if type(value) in (int, float) else str(value)
+        return f"{value * scale:,.6g}" if type(value) in (int, float) else re.sub(r"[][']", "", str(value)).replace("_", " ")
     low, high = (round(o * scale, 6) for o in r["options"]) if r["editable"] else (None, None)
     where = r["where"].replace("_", " ")
     return {"Input": f"{where[:1].upper()}{where[1:]}: {_label(r['name'])}", "Type": r["kind"],
-            "Now": "Currently $0" if r["editable"] and not r["now"] else shown(r["now"]), "Low": low, "High": high,
+            "Now": "Not set" if r["now"] is None else "Currently $0" if r["editable"] and not r["now"] else shown(r["now"]), "Low": low, "High": high,
             "Worst → best": f"{shown(r['worst'])} → {shown(r['best'])}", "Swing": fmt_dollar(r["swing"])}
 
 

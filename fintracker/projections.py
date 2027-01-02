@@ -829,7 +829,7 @@ class ProjectionEngine:
             college_529_balance=inv.current_529_balance,
             uninvested_cash=0.0,
             cash_buffer=0.0,
-            parent_care_active=p.lifestyle.annual_parent_care_cost > 0,
+            parent_care_active=False,
             roth_ira_balance=p.investments.current_roth_ira_balance,
             roth_contribution_basis=p.investments.current_roth_ira_balance,
             # Existing balance is assumed to be fully vested (owner has had it ≥5 yrs)
@@ -1721,7 +1721,7 @@ class ProjectionEngine:
 
         ``inf_f`` is the general cumulative-inflation factor; ``hc_f`` is the
         (typically higher) healthcare factor applied to medical OOP, the health-
-        insurance premium, and your own long-term care.
+        insurance premium, and long-term care (yours and your parents').
         """
         lif = state.lifestyle
         age = self._age_in_year(year)
@@ -1734,7 +1734,7 @@ class ProjectionEngine:
         vacation    = (state.vacation_override if state.vacation_override is not None
                        else lif.annual_vacation * inf_f)
         other       = lif.monthly_other_recurring * 12 * inf_f
-        parent_care = lif.annual_parent_care_cost * inf_f if state.parent_care_active else 0.0
+        parent_care = lif.annual_parent_care_cost * hc_f if state.parent_care_active else 0.0
 
         # Insurance premiums (see LifestyleProfile). Disability replaces earned
         # income, so it lapses when you stop working; health (the employee share)

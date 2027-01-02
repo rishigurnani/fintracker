@@ -259,8 +259,8 @@ class LifestyleProfile:
     # Separate from college costs and configured here, not in CollegeProfile.
     annual_wedding_fund_per_child: float = 0.0
 
-    # Parent care — annual cost to support ageing parents.
-    # Activated / deactivated via start_parent_care / stop_parent_care events.
+    # Parent care — annual cost to support ageing parents, charged only between
+    # start_parent_care and stop_parent_care events. Rises with healthcare inflation.
     annual_parent_care_cost: float = 0.0
 
     # Age-bracketed childcare schedule. When set, overrides monthly_childcare.
@@ -771,7 +771,7 @@ EVENT_AMOUNTS = (
     "annual_401k_contribution", "partner_annual_401k_contribution", "annual_hsa_contribution",
     "annual_529_contribution", "annual_roth_ira_contribution", "annual_vacation",
     "monthly_other_recurring", "annual_life_insurance_premium", "monthly_hoa",
-    "annual_health_insurance_premium",
+    "annual_health_insurance_premium", "annual_parent_care_cost",
 )
 
 
